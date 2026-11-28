@@ -1,11 +1,11 @@
 """
-links.py — Account linking via Ubisoft API (AppID Rotation + Debug + Smart Proxy)
+links.py — Account linking via Ubisoft API (pure HTTP, no browser).
 """
 
 import asyncio
 import base64
 import io
-import os
+import json
 import random
 import re
 import string
@@ -18,20 +18,21 @@ from discord.ext import commands
 import database as db
 import utils
 
-# ── Ubisoft Constants ────────────────────────────────────────────────────────
-UBI_SESSIONS = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
-UBI_LINK_PSN = "https://public-ubiservices.ubi.com/v3/profiles/me/links"
-UBI_LINK_XBL = "https://public-ubiservices.ubi.com/v3/profiles/me/links"
-
-# Multiple App IDs to rotate through if one gets blocked
-APP_IDS = [
-    "86263886-327a-4328-ac69-527f0d20a237", # Ubisoft Connect
-    "314d4fef-e568-454a-ae06-43e3bece12a6", # Rainbow Six Siege
-    "f68a4a32-28b1-4e20-9f9f-6b9b6d1b8a52", # R6 Tracker
-    "0d2ae42d-4c27-4cb7-af6c-2099062302bb"  # R6 Mobile
+# ── Ubisoft app IDs to try in order ─────────────────────────────────────────
+# Multiple known working app IDs — tries each until one succeeds
+UBI_APP_IDS = [
+    "39baebad-39e5-4552-8c25-2c9b919064e2",  # R6S PC (most reliable)
+    "86263886-327a-4328-ac69-527f0d20a237",  # Trackmania / generic
+    "314d4fef-e568-454a-ae06-43e3bece12a6",  # Ubisoft Connect frontend
+    "f68a4067-cf3c-4b59-9f18-77ca64651b6e",  # Ubisoft mobile
 ]
 
-CUSTOM_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+UBI_SESSIONS = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
+UBI_LINK_PSN = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/psn"
+UBI_LINK_XBL = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/xbl"
+
+# Mimic Chrome on Windows — Ubisoft blocks Python default agents
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
 PSN_OAUTH_URL = (
     "https://ca.account.sony.com/api/authz/v3/oauth/authorize"
@@ -42,40 +43,8 @@ PSN_OAUTH_URL = (
     "&scope=psn:mobile.v2.core%20psn:clientapp"
 )
 
-# ── Smart Proxy Parser ───────────────────────────────────────────────────────
-def load_proxies():
-    if not os.path.exists("proxies.txt"):
-        return []
-        
-    proxies = []
-    try:
-        with open("proxies.txt", "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                    
-                if line.startswith("http://") or line.startswith("socks5://"):
-                    proxies.append(line)
-                    continue
-                    
-                parts = line.split(":")
-                if len(parts) == 4:
-                    host, port, user, pwd = parts
-                    proxies.append(f"http://{user}:{pwd}@{host}:{port}")
-                elif "@" in line and ":" in line:
-                    host_port, user_pass = line.split("@")
-                    host, port = host_port.split(":")
-                    user, pwd = user_pass.split(":")
-                    proxies.append(f"http://{user}:{pwd}@{host}:{port}")
-                else:
-                    proxies.append(line)
-    except Exception as e:
-        print(f"[PROXY] Error loading proxies: {e}")
-        
-    return proxies
+# ── Credit helpers ───────────────────────────────────────────────────────────
 
-# ── Credit Helpers ───────────────────────────────────────────────────────────
 def get_user_credits(user_id: str) -> int:
     return db.get_config("user_credits", {}).get(str(user_id), 0)
 
@@ -93,7 +62,8 @@ def remove_user_credits(user_id: str, amount: int) -> bool:
         return True
     return False
 
-# ── DM Helpers ───────────────────────────────────────────────────────────────
+# ── DM helpers ───────────────────────────────────────────────────────────────
+
 async def _dm(user, text: str):
     try:
         await user.send(text)
@@ -116,196 +86,229 @@ async def _wait(bot, user, dm, timeout=120.0):
     except asyncio.TimeoutError:
         return None
 
-# ── Ubisoft Auth (Rotation + Debug) ──────────────────────────────────────────
-async def _ubi_login(session: aiohttp.ClientSession, email: str, password: str, proxy: str):
-    token = base64.b64encode(f"{email}:{password}".encode()).decode()
-    
-    for app_id in APP_IDS:
-        headers = {
-            "Content-Type": "application/json",
-            "Ubi-AppId": app_id,
-            "Authorization": f"Basic {token}",
-            "User-Agent": CUSTOM_UA
-        }
-        
-        print(f"[UBI] Trying AppID: {app_id}...")
-        
-        try:
-            async with session.post(UBI_SESSIONS, headers=headers, json={}, proxy=proxy) as r:
-                status = r.status
-                data = await r.json(content_type=None)
-                
-                print(f"[UBI] Status: {status} | Response: {data}")
-                
-                if status in (403, 400) or "errorCode" in data:
-                    continue
-                    
-                twofa = data.get("twoFactorAuthenticationTicket")
-                if twofa:
-                    headers_2fa = {**headers, "Authorization": f"ubi_2fa_v1 t={twofa}", "Ubi-2FACode": ""}
-                    try:
-                        async with session.post(UBI_SESSIONS, headers=headers_2fa, json={}, proxy=proxy) as r2:
-                            data2 = await r2.json(content_type=None)
-                            print(f"[UBI 2FA] Status: {r2.status} | Response: {data2}")
-                            ticket = data2.get("ticket")
-                            if ticket:
-                                return ticket, data2.get("profileId"), None
-                    except Exception:
-                        pass
-                    return None, None, "2FA_REQUIRED"
+# ── Ubisoft login — tries every app ID ──────────────────────────────────────
 
-                ticket = data.get("ticket")
-                pid = data.get("profileId") or data.get("userId")
-                if ticket:
-                    return ticket, pid, None
-                    
-                return None, None, f"BAD_CREDS: {data}"
-                
+async def _ubi_login(session: aiohttp.ClientSession, email: str, password: str):
+    """
+    Try each app ID in UBI_APP_IDS until one returns a ticket or 2FA ticket.
+    Returns:
+      (ticket, pid, None, debug)        — NFA success
+      (None,   None, twofa_tkn, debug)  — 2FA required
+      (None,   None, None, debug)       — all failed
+    debug is a string of raw Ubisoft responses for each attempt.
+    """
+    token = base64.b64encode(f"{email}:{password}".encode()).decode()
+    debug_lines = []
+
+    for app_id in UBI_APP_IDS:
+        headers = {
+            "Content-Type"  : "application/json",
+            "Ubi-AppId"     : app_id,
+            "Authorization" : f"Basic {token}",
+            "User-Agent"    : UA,
+            "Connection"    : "keep-alive",
+        }
+        try:
+            async with session.post(
+                UBI_SESSIONS,
+                headers=headers,
+                json={},
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as r:
+                status = r.status
+                try:
+                    data = await r.json(content_type=None)
+                except Exception:
+                    data = {"raw": await r.text()}
         except Exception as e:
-            print(f"[UBI] Network error on {app_id}: {e}")
+            debug_lines.append(f"[{app_id[:8]}] NETWORK_ERROR: {e}")
             continue
 
-    return None, None, "ALL_APPIDS_FAILED"
+        debug_lines.append(f"[{app_id[:8]}] HTTP {status}: {json.dumps(data)[:200]}")
 
-async def _ubi_submit_2fa(session: aiohttp.ClientSession, twofa_ticket: str, code: str, proxy: str):
-    for app_id in APP_IDS:
-        headers = {
-            "Content-Type": "application/json",
-            "Ubi-AppId": app_id,
-            "Authorization": f"ubi_2fa_v1 t={twofa_ticket}",
-            "Ubi-2FACode": code,
-            "User-Agent": CUSTOM_UA
-        }
-        try:
-            async with session.post(UBI_SESSIONS, headers=headers, json={}, proxy=proxy) as r:
-                if r.status == 200:
-                    data = await r.json(content_type=None)
-                    return data.get("ticket"), data.get("profileId")
-        except Exception:
-            pass
-    return None, None
+        twofa  = data.get("twoFactorAuthenticationTicket")
+        ticket = data.get("ticket")
+        pid    = data.get("profileId") or data.get("userId")
 
-# ── Xbox XSTS token chain ────────────────────────────────────────────────────
-async def _xbox_xsts(session: aiohttp.ClientSession, ms_email: str, ms_pass: str, proxy: str):
+        if ticket:
+            return ticket, pid, None, "\n".join(debug_lines)
+        if twofa:
+            return None, None, twofa, "\n".join(debug_lines)
+
+        # 401 with errorCode — wrong password, no point trying other IDs
+        if status == 401 and data.get("errorCode") in (1100, 1101, 1102):
+            break
+
+    return None, None, None, "\n".join(debug_lines)
+
+
+async def _ubi_submit_2fa(session: aiohttp.ClientSession, twofa_ticket: str, code: str, app_id: str):
+    headers = {
+        "Content-Type"  : "application/json",
+        "Ubi-AppId"     : app_id,
+        "Authorization" : f"ubi_2fa_v1 t={twofa_ticket}",
+        "Ubi-2FACode"   : code,
+        "User-Agent"    : UA,
+    }
+    try:
+        async with session.post(UBI_SESSIONS, headers=headers, json={}) as r:
+            data = await r.json(content_type=None)
+    except Exception:
+        return None, None
+    ticket = data.get("ticket")
+    pid    = data.get("profileId") or data.get("userId")
+    return (ticket, pid) if ticket else (None, None)
+
+
+# ── Xbox XSTS ────────────────────────────────────────────────────────────────
+
+async def _xbox_xsts(session, ms_email, ms_pass):
+    # Step 1 — MS password grant
     try:
         async with session.post(
             "https://login.live.com/oauth20_token.srf",
-            data={"grant_type": "password", "client_id": "000000004C12AE6F", "scope": "service::user.auth.xboxlive.com::MBI_SSL", "username": ms_email, "password": ms_pass},
+            data={
+                "grant_type" : "password",
+                "client_id"  : "000000004C12AE6F",
+                "scope"      : "service::user.auth.xboxlive.com::MBI_SSL",
+                "username"   : ms_email,
+                "password"   : ms_pass,
+            },
             headers={"Content-Type": "application/x-www-form-urlencoded"},
-            proxy=proxy
         ) as r:
             ms = await r.json(content_type=None)
     except Exception as e:
-        return None, f"MS_OAUTH_ERROR:{e}"
+        return None, None, f"MS_NETWORK: {e}"
 
     access_token = ms.get("access_token")
     if not access_token:
-        return None, f"MS_LOGIN_FAILED:{ms.get('error_description')}"
+        return None, None, f"MS_LOGIN_FAILED: {ms.get('error_description', ms.get('error', str(ms)))}"
 
+    # Step 2 — XBL
     try:
         async with session.post(
             "https://user.auth.xboxlive.com/user/authenticate",
-            json={"Properties": {"AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": access_token}, "RelyingParty": "http://auth.xboxlive.com", "TokenType": "JWT"},
+            json={
+                "Properties": {"AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": access_token},
+                "RelyingParty": "http://auth.xboxlive.com",
+                "TokenType": "JWT",
+            },
             headers={"Content-Type": "application/json", "x-xbl-contract-version": "0"},
-            proxy=proxy
         ) as r:
             xbl = await r.json(content_type=None)
     except Exception as e:
-        return None, f"XBL_AUTH_ERROR:{e}"
+        return None, None, f"XBL_NETWORK: {e}"
 
     xbl_token = xbl.get("Token")
-    userhash = (xbl.get("DisplayClaims", {}).get("xui") or [{}])[0].get("uhs", "")
+    userhash  = (xbl.get("DisplayClaims", {}).get("xui") or [{}])[0].get("uhs", "")
     if not xbl_token:
-        return None, "XBL_TOKEN_MISSING"
+        return None, None, f"XBL_NO_TOKEN: {xbl}"
 
+    # Step 3 — XSTS
     try:
         async with session.post(
             "https://xsts.auth.xboxlive.com/xsts/authorize",
-            json={"Properties": {"SandboxId": "RETAIL", "UserTokens": [xbl_token]}, "RelyingParty": "http://xboxlive.com", "TokenType": "JWT"},
+            json={
+                "Properties": {"SandboxId": "RETAIL", "UserTokens": [xbl_token]},
+                "RelyingParty": "http://xboxlive.com",
+                "TokenType": "JWT",
+            },
             headers={"Content-Type": "application/json", "x-xbl-contract-version": "1"},
-            proxy=proxy
         ) as r:
             xsts = await r.json(content_type=None)
     except Exception as e:
-        return None, f"XSTS_ERROR:{e}"
+        return None, None, f"XSTS_NETWORK: {e}"
 
     xsts_token = xsts.get("Token")
     if not xsts_token:
-        return None, f"XSTS_FAILED:XErr={xsts.get('XErr')}"
+        return None, None, f"XSTS_FAILED XErr={xsts.get('XErr','?')}: {xsts}"
 
-    return xsts_token, userhash
+    return xsts_token, userhash, None
 
-# ── Platform linking via Ubisoft API ─────────────────────────────────────────
-async def _link_psn(session: aiohttp.ClientSession, ubi_ticket: str, psn_code: str, proxy: str):
-    for app_id in APP_IDS:
-        headers = {
-            "Content-Type": "application/json",
-            "Ubi-AppId": app_id,
-            "Authorization": f"Ubi_v1 t={ubi_ticket}",
-            "User-Agent": CUSTOM_UA
-        }
-        payload = {"platformType": "psn", "ticket": psn_code}
-        async with session.post(UBI_LINK_PSN, headers=headers, json=payload, proxy=proxy) as r:
-            if r.status != 403:
-                return r.status, await r.text()
-    return 403, "All AppIDs rejected for linking."
 
-async def _link_xbl(session: aiohttp.ClientSession, ubi_ticket: str, xsts_token: str, userhash: str, proxy: str):
-    for app_id in APP_IDS:
-        headers = {
-            "Content-Type": "application/json",
-            "Ubi-AppId": app_id,
-            "Authorization": f"Ubi_v1 t={ubi_ticket}",
-            "User-Agent": CUSTOM_UA
-        }
-        payload = {"platformType": "xbox", "ticket": f"XBL3.0 x={userhash};{xsts_token}"}
-        async with session.post(UBI_LINK_XBL, headers=headers, json=payload, proxy=proxy) as r:
-            if r.status != 403:
-                return r.status, await r.text()
-    return 403, "All AppIDs rejected for linking."
+# ── Platform link ─────────────────────────────────────────────────────────────
 
-# ── Master process_link ───────────────────────────────────────────────────────
-async def process_link(bot, user, console: str, ubi_email: str, ubi_pass: str, console_cred: str):
+async def _link_psn(session, ticket, psn_code):
+    headers = {
+        "Content-Type"  : "application/json",
+        "Ubi-AppId"     : UBI_APP_IDS[0],
+        "Authorization" : f"Ubi_v1 t={ticket}",
+        "User-Agent"    : UA,
+    }
+    async with session.post(UBI_LINK_PSN, headers=headers, json={
+        "authorizationCode" : psn_code,
+        "redirectUri"       : "com.scee.psxandroid.scecompcall://redirect",
+    }) as r:
+        return r.status, await r.text()
+
+async def _link_xbl(session, ticket, xsts_token, userhash):
+    headers = {
+        "Content-Type"  : "application/json",
+        "Ubi-AppId"     : UBI_APP_IDS[0],
+        "Authorization" : f"Ubi_v1 t={ticket}",
+        "User-Agent"    : UA,
+    }
+    async with session.post(UBI_LINK_XBL, headers=headers, json={
+        "xstsToken": f"XBL3.0 x={userhash};{xsts_token}",
+    }) as r:
+        return r.status, await r.text()
+
+
+# ── Master flow ───────────────────────────────────────────────────────────────
+
+async def process_link(bot, user, console, ubi_email, ubi_pass, console_cred):
     dm = await user.create_dm()
-    proxies = load_proxies()
-    proxy = random.choice(proxies) if proxies else None
 
     async with aiohttp.ClientSession() as session:
-        ticket, pid, result = await _ubi_login(session, ubi_email, ubi_pass, proxy)
 
-        if result == "2FA_REQUIRED":
-            await _dm(user, "🔐 **2FA detected.** Reply with your 6-digit code within 2 minutes.")
-            code = await _wait(bot, user, dm, timeout=120.0)
+        # Ubisoft login
+        ticket, pid, twofa, debug = await _ubi_login(session, ubi_email, ubi_pass)
+
+        # Always send debug to owner console for diagnosis
+        print(f"[UBI_LOGIN] user={user} debug=\n{debug}")
+
+        if not ticket and not twofa:
+            return await _refund(user,
+                f"❌ Ubisoft login failed. Debug output:\n```\n{debug[:800]}\n```\n(Credit refunded)"
+            )
+
+        if twofa:
+            await _dm(user, "🔐 2FA detected. Reply with your 6-digit Ubisoft code (2 min).")
+            code = await _wait(bot, user, dm, 120)
             if not code:
-                return await _refund(user, "❌ Timed out waiting for 2FA code. (Credit refunded)")
-            ticket, pid = await _ubi_submit_2fa(session, result, code, proxy)
+                return await _refund(user, "❌ 2FA timed out. (Credit refunded)")
+            ticket, pid = await _ubi_submit_2fa(session, twofa, code, UBI_APP_IDS[0])
             if not ticket:
-                return await _refund(user, "❌ 2FA code rejected by Ubisoft. (Credit refunded)")
-        elif not ticket:
-            return await _refund(user, f"❌ Ubisoft login failed.\nDebug: `{result}`\n(Credit refunded)")
+                return await _refund(user, "❌ 2FA code rejected. (Credit refunded)")
 
-        await _dm(user, f"✅ Ubisoft login OK. Linking console…")
+        await _dm(user, f"✅ Ubisoft login OK (`{pid}`). Linking…")
 
         if console == "ps":
-            status, body = await _link_psn(session, ticket, console_cred, proxy)
+            status, body = await _link_psn(session, ticket, console_cred)
             if status in (200, 201):
-                await _dm(user, "✅ **Success!** PlayStation account linked.")
+                await _dm(user, "✅ **PlayStation linked to Ubisoft successfully!**")
             else:
-                await _refund(user, f"❌ PSN link failed (HTTP {status}).\n```{body[:200]}```\n(Credit refunded)")
+                await _refund(user,
+                    f"❌ PSN link failed HTTP {status}:\n```{body[:400]}```\n(Credit refunded)"
+                )
 
         elif console == "xbox":
             ms_email, ms_pass = console_cred.split(":", 1)
-            xsts_token, xres = await _xbox_xsts(session, ms_email, ms_pass, proxy)
-            if not xsts_token:
-                return await _refund(user, f"❌ Microsoft login failed: `{xres}`\n(Credit refunded)")
-
-            status, body = await _link_xbl(session, ticket, xsts_token, xres, proxy)
+            await _dm(user, "⏳ Microsoft auth…")
+            xsts, userhash, err = await _xbox_xsts(session, ms_email, ms_pass)
+            if not xsts:
+                return await _refund(user, f"❌ Microsoft auth failed: `{err}` (Credit refunded)")
+            status, body = await _link_xbl(session, ticket, xsts, userhash)
             if status in (200, 201):
-                await _dm(user, "✅ **Success!** Xbox account linked.")
+                await _dm(user, "✅ **Xbox linked to Ubisoft successfully!**")
             else:
-                await _refund(user, f"❌ Xbox link failed (HTTP {status}).\n```{body[:200]}```\n(Credit refunded)")
+                await _refund(user,
+                    f"❌ Xbox link failed HTTP {status}:\n```{body[:400]}```\n(Credit refunded)"
+                )
+
 
 # ── Cog ───────────────────────────────────────────────────────────────────────
+
 class Links(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -318,8 +321,10 @@ class Links(commands.Cog):
         keys = db.get_config("link_keys", {})
         keys[key] = uses
         db.set_config("link_keys", keys)
-        embed = discord.Embed(title="🔑 Key Created", description=f"`{key}` — **{uses}** credit(s)", color=0x57F287)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.response.send_message(
+            embed=discord.Embed(title="🔑 Key Created", description=f"`{key}` — **{uses}** credit(s)", color=0x57F287),
+            ephemeral=True
+        )
 
     @app_commands.command(name="bulkcreatekeys", description="[Owner] Generate multiple keys.")
     @app_commands.describe(amount="Number of keys (1–100)", uses="Credits per key")
@@ -338,8 +343,11 @@ class Links(commands.Cog):
             generated.append(key)
         db.set_config("link_keys", keys)
         file = discord.File(io.BytesIO("\n".join(generated).encode()), filename=f"{amount}_keys.txt")
-        embed = discord.Embed(title="🔑 Bulk Keys Generated", description=f"**{amount}** keys · **{uses}** credit(s) each.", color=0x57F287)
-        await interaction.followup.send(embed=embed, file=file, ephemeral=True)
+        await interaction.followup.send(
+            embed=discord.Embed(title="🔑 Bulk Keys Generated",
+                                description=f"**{amount}** keys · **{uses}** credit(s) each.", color=0x57F287),
+            file=file, ephemeral=True
+        )
 
     @app_commands.command(name="redeemkey", description="Redeem a link key for credits.")
     @app_commands.describe(key="The key to redeem")
@@ -352,15 +360,18 @@ class Links(commands.Cog):
         amount = keys.pop(key)
         db.set_config("link_keys", keys)
         add_user_credits(str(interaction.user.id), amount)
-        embed = discord.Embed(title="✅ Redeemed", description=f"Added **{amount}** link credit(s).", color=0x57F287)
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await interaction.followup.send(
+            embed=discord.Embed(title="✅ Redeemed", description=f"Added **{amount}** link credit(s).", color=0x57F287),
+            ephemeral=True
+        )
 
     @app_commands.command(name="balance", description="Check your link credit balance.")
     async def balance(self, interaction: discord.Interaction):
         c = get_user_credits(str(interaction.user.id))
-        embed = discord.Embed(title="🎟 Balance", description=f"**{c}** link credit(s).", color=0x5865F2)
-        embed.set_footer(text="Use /redeemkey to add more.")
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.response.send_message(
+            embed=discord.Embed(title="🎟️ Balance", description=f"**{c}** link credit(s).", color=0x5865F2),
+            ephemeral=True
+        )
 
     @app_commands.command(name="linknow", description="Link a console account to Ubisoft.")
     async def linknow(self, interaction: discord.Interaction):
@@ -369,13 +380,14 @@ class Links(commands.Cog):
         embed = discord.Embed(
             title="🔗 Choose Console",
             description=(
-                "Pick the platform to link to your Ubisoft account.\n\n"
-                "**NFA accounts link instantly — no browser, pure API.**\n"
+                "Pick the platform to link.\n\n"
+                "**NFA accounts link instantly — pure API, no browser.**\n"
                 "2FA accounts will be asked for their code."
             ),
             color=0x5865F2,
         )
         await interaction.response.send_message(embed=embed, view=ConsoleSelectView(self.bot), ephemeral=True)
+
 
 class ConsoleSelectView(discord.ui.View):
     def __init__(self, bot):
@@ -389,24 +401,24 @@ class ConsoleSelectView(discord.ui.View):
         await interaction.response.send_message("⏳ Check your DMs.", ephemeral=True)
         try:
             dm = await interaction.user.create_dm()
-            await dm.send("**Step 1 of 2 — Ubisoft credentials**\n`email:password`")
+            await dm.send("**Step 1/2 — Ubisoft**\nSend: `email:password`")
             raw_ubi = await _wait(self.bot, interaction.user, dm, 60)
             if not raw_ubi or ":" not in raw_ubi:
                 add_user_credits(str(interaction.user.id), 1)
-                return await dm.send("❌ Invalid format. Refunded.")
+                return await dm.send("❌ Invalid or timed out. (Credit refunded)")
             ubi_email, ubi_pass = raw_ubi.split(":", 1)
 
-            await dm.send("**Step 2 of 2 — Microsoft credentials**\n`email:password`")
+            await dm.send("**Step 2/2 — Microsoft**\nSend: `email:password`")
             raw_ms = await _wait(self.bot, interaction.user, dm, 60)
             if not raw_ms or ":" not in raw_ms:
                 add_user_credits(str(interaction.user.id), 1)
-                return await dm.send("❌ Invalid format. Refunded.")
+                return await dm.send("❌ Invalid or timed out. (Credit refunded)")
 
-            await dm.send("⏳ Processing via API…")
+            await dm.send("⏳ Processing…")
             asyncio.create_task(process_link(self.bot, interaction.user, "xbox", ubi_email, ubi_pass, raw_ms))
         except Exception as e:
             add_user_credits(str(interaction.user.id), 1)
-            await _dm(interaction.user, f"❌ Error: `{e}`. Refunded.")
+            await _dm(interaction.user, f"❌ Error: `{e}` (Credit refunded)")
 
     @discord.ui.button(label="PlayStation", style=discord.ButtonStyle.primary, emoji="🎮")
     async def ps_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -415,29 +427,35 @@ class ConsoleSelectView(discord.ui.View):
         await interaction.response.send_message("⏳ Check your DMs.", ephemeral=True)
         try:
             dm = await interaction.user.create_dm()
-            await dm.send(f"**Step 1:** Go to: `{PSN_OAUTH_URL}`\n**Step 2:** Paste the redirect URL here.")
-            url_raw = await _wait(self.bot, interaction.user, dm, 120)
+            await dm.send(
+                "**Step 1/2 — Get PSN code**\n"
+                "Open Safari/Chrome **while logged into PSN** and go to:\n"
+                f"`{PSN_OAUTH_URL}`\n\n"
+                "You'll hit a blank page. Copy the **full URL** and paste it here."
+            )
+            url_raw = await _wait(self.bot, interaction.user, dm, 180)
             if not url_raw:
                 add_user_credits(str(interaction.user.id), 1)
-                return await dm.send("❌ Timed out. Refunded.")
+                return await dm.send("❌ Timed out. (Credit refunded)")
             match = re.search(r"code=([^&\s]+)", url_raw)
             if not match:
                 add_user_credits(str(interaction.user.id), 1)
-                return await dm.send("❌ No OAuth code found. Refunded.")
+                return await dm.send("❌ No code found in URL. (Credit refunded)")
             psn_code = match.group(1)
 
-            await dm.send("**Step 2 of 2 — Ubisoft credentials**\n`email:password`")
+            await dm.send("**Step 2/2 — Ubisoft**\nSend: `email:password`")
             raw_ubi = await _wait(self.bot, interaction.user, dm, 60)
             if not raw_ubi or ":" not in raw_ubi:
                 add_user_credits(str(interaction.user.id), 1)
-                return await dm.send("❌ Invalid format. Refunded.")
+                return await dm.send("❌ Invalid or timed out. (Credit refunded)")
             ubi_email, ubi_pass = raw_ubi.split(":", 1)
 
-            await dm.send("⏳ Processing via API…")
+            await dm.send("⏳ Processing…")
             asyncio.create_task(process_link(self.bot, interaction.user, "ps", ubi_email, ubi_pass, psn_code))
         except Exception as e:
             add_user_credits(str(interaction.user.id), 1)
-            await _dm(interaction.user, f"❌ Error: `{e}`. Refunded.")
+            await _dm(interaction.user, f"❌ Error: `{e}` (Credit refunded)")
+
 
 async def setup(bot):
     await bot.add_cog(Links(bot))
