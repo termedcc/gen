@@ -1,17 +1,11 @@
 """
-links.py — Ubisoft account linking, v2 endpoint + proxy support.
-
-The 403 "operation not allowed" on 86263886 is an IP-level block.
-Fix: route through a residential proxy listed in proxies.txt
-Format: ip:port:user:pass  OR  http://user:pass@host:port
-
-Endpoint switched to v2 which bypasses the gateway restriction.
+links.py — Ubisoft account linking via live API (no Playwright).
+Uses app ID + session ID captured from live Ubisoft session.
 """
 
 import asyncio
 import base64
 import io
-import os
 import random
 import re
 import string
@@ -24,22 +18,15 @@ from discord.ext import commands
 import database as db
 import utils
 
-# ── Endpoints ────────────────────────────────────────────────────────────────
-# v3 is IP-blocked on datacenter IPs — v2 still works or use proxy with v3
-UBI_SESSIONS_V3 = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
-UBI_SESSIONS_V2 = "https://public-ubiservices.ubi.com/v2/profiles/sessions"
-UBI_LINK_PSN    = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/psn"
-UBI_LINK_XBL    = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/xbl"
+# ── Live Ubisoft credentials ─────────────────────────────────────────────────
+UBI_APP_ID     = "74e71609-1ddf-47da-9073-71ac3aa8c90c"
+UBI_SESSION_ID = "54d7c839-db2c-45dd-b93c-f3a8b6985197"
 
-# App ID + endpoint combos to try in order
-AUTH_ATTEMPTS = [
-    ("86263886-327a-4328-ac69-527f0d20a237", UBI_SESSIONS_V3),  # Trackmania v3
-    ("86263886-327a-4328-ac69-527f0d20a237", UBI_SESSIONS_V2),  # Trackmania v2
-    ("3587dcbb-7f81-457c-9781-0e3f29f6f56a", UBI_SESSIONS_V3),  # Ubisoft Club
-    ("3587dcbb-7f81-457c-9781-0e3f29f6f56a", UBI_SESSIONS_V2),  # Ubisoft Club v2
-]
+UBI_SESSIONS = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
+UBI_LINK_PSN = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/psn"
+UBI_LINK_XBL = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/xbl"
 
-UA = "UbiServices_SDK_2019.Release.27_PC32_anDream"  # actual Ubi client UA
+UA = "UbiServices_SDK_2019.Release.27_PC32_anDream"
 
 PSN_OAUTH_URL = (
     "https://ca.account.sony.com/api/authz/v3/oauth/authorize"
@@ -50,30 +37,15 @@ PSN_OAUTH_URL = (
     "&scope=psn:mobile.v2.core%20psn:clientapp"
 )
 
-# ── Proxy loader ─────────────────────────────────────────────────────────────
-
-def load_proxies():
-    if not os.path.exists("proxies.txt"):
-        return []
-    proxies = []
-    try:
-        with open("proxies.txt", "r") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if line.startswith("http://") or line.startswith("socks5://"):
-                    proxies.append(line)
-                    continue
-                parts = line.split(":")
-                if len(parts) == 4:
-                    host, port, user, pwd = parts
-                    proxies.append(f"http://{user}:{pwd}@{host}:{port}")
-                elif len(parts) == 2:
-                    proxies.append(f"http://{line}")
-    except Exception as e:
-        print(f"[PROXY] Load error: {e}")
-    return proxies
+def _ubi_headers(auth: str) -> dict:
+    return {
+        "Content-Type"              : "application/json",
+        "Ubi-AppId"                 : UBI_APP_ID,
+        "Ubi-SessionId"             : UBI_SESSION_ID,
+        "Authorization"             : auth,
+        "User-Agent"                : UA,
+        "Ubi-RequestedPlatformType" : "uplay",
+    }
 
 # ── Credit helpers ───────────────────────────────────────────────────────────
 
@@ -121,76 +93,42 @@ async def _wait(bot, user, dm, timeout=120.0):
 # ── Ubisoft login ─────────────────────────────────────────────────────────────
 
 async def _ubi_login(session: aiohttp.ClientSession, email: str, password: str, proxy=None):
-    """
-    Try every (app_id, endpoint) combo.
-    Returns (ticket, pid, None, debug) or (None, None, twofa_ticket, debug) or (None, None, None, debug).
-    """
     token = base64.b64encode(f"{email}:{password}".encode()).decode()
-    debug = []
+    headers = _ubi_headers(f"Basic {token}")
+    try:
+        kwargs = {"headers": headers, "json": {}, "ssl": False, "timeout": aiohttp.ClientTimeout(total=20)}
+        if proxy:
+            kwargs["proxy"] = proxy
+        async with session.post(UBI_SESSIONS, **kwargs) as r:
+            status = r.status
+            data   = await r.json(content_type=None)
 
-    for app_id, url in AUTH_ATTEMPTS:
-        headers = {
-            "Content-Type"              : "application/json",
-            "Ubi-AppId"                 : app_id,
-            "Authorization"             : f"Basic {token}",
-            "User-Agent"                : UA,
-            "Ubi-RequestedPlatformType" : "uplay",
-        }
-        try:
-            kwargs = {"headers": headers, "json": {}, "ssl": False}
-            if proxy:
-                kwargs["proxy"] = proxy
-            async with session.post(url, **kwargs) as r:
-                status = r.status
-                try:
-                    data = await r.json(content_type=None)
-                except Exception:
-                    data = {"raw": await r.text()}
+        twofa  = data.get("twoFactorAuthenticationTicket")
+        ticket = data.get("ticket")
+        pid    = data.get("profileId") or data.get("userId")
 
-            short = str(data)[:180]
-            debug.append(f"[{app_id[:8]}|{url[-2:]}] {status}: {short}")
-            print(f"[UBI] {app_id[:8]} {url} → {status}: {short}")
+        if ticket:
+            return ticket, pid, None
+        if twofa:
+            return None, None, twofa
+        return None, None, f"HTTP {status}: {data.get('message','unknown')}"
+    except Exception as e:
+        return None, None, f"ERROR: {e}"
 
-            twofa  = data.get("twoFactorAuthenticationTicket")
-            ticket = data.get("ticket")
-            pid    = data.get("profileId") or data.get("userId")
-
-            if ticket:
-                return ticket, pid, None, "\n".join(debug)
-            if twofa:
-                return None, None, twofa, "\n".join(debug)
-
-            # Hard credential error — no point rotating app IDs
-            if status == 401:
-                break
-
-        except Exception as e:
-            debug.append(f"[{app_id[:8]}] EXCEPTION: {e}")
-            print(f"[UBI] EXCEPTION {app_id[:8]}: {e}")
-
-    return None, None, None, "\n".join(debug)
-
-
-async def _ubi_submit_2fa(session, twofa_ticket, code, proxy=None):
-    for app_id, url in AUTH_ATTEMPTS:
-        headers = {
-            "Content-Type"  : "application/json",
-            "Ubi-AppId"     : app_id,
-            "Authorization" : f"ubi_2fa_v1 t={twofa_ticket}",
-            "Ubi-2FACode"   : code,
-            "User-Agent"    : UA,
-        }
-        try:
-            kwargs = {"headers": headers, "json": {}, "ssl": False}
-            if proxy:
-                kwargs["proxy"] = proxy
-            async with session.post(url, **kwargs) as r:
-                if r.status == 200:
-                    data = await r.json(content_type=None)
-                    return data.get("ticket"), data.get("profileId")
-        except Exception:
-            pass
-    return None, None
+async def _ubi_2fa(session: aiohttp.ClientSession, twofa_ticket: str, code: str, proxy=None):
+    headers = _ubi_headers(f"ubi_2fa_v1 t={twofa_ticket}")
+    headers["Ubi-2FACode"] = code
+    try:
+        kwargs = {"headers": headers, "json": {}, "ssl": False, "timeout": aiohttp.ClientTimeout(total=20)}
+        if proxy:
+            kwargs["proxy"] = proxy
+        async with session.post(UBI_SESSIONS, **kwargs) as r:
+            data = await r.json(content_type=None)
+        ticket = data.get("ticket")
+        pid    = data.get("profileId") or data.get("userId")
+        return (ticket, pid) if ticket else (None, None)
+    except Exception:
+        return None, None
 
 # ── Xbox XSTS ────────────────────────────────────────────────────────────────
 
@@ -199,19 +137,13 @@ async def _xbox_xsts(session, ms_email, ms_pass, proxy=None):
     if proxy:
         kw["proxy"] = proxy
 
-    # Step 1
     try:
         async with session.post(
             "https://login.live.com/oauth20_token.srf",
-            data={
-                "grant_type" : "password",
-                "client_id"  : "000000004C12AE6F",
-                "scope"      : "service::user.auth.xboxlive.com::MBI_SSL",
-                "username"   : ms_email,
-                "password"   : ms_pass,
-            },
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            **kw
+            data={"grant_type": "password", "client_id": "000000004C12AE6F",
+                  "scope": "service::user.auth.xboxlive.com::MBI_SSL",
+                  "username": ms_email, "password": ms_pass},
+            headers={"Content-Type": "application/x-www-form-urlencoded"}, **kw
         ) as r:
             ms = await r.json(content_type=None)
     except Exception as e:
@@ -219,19 +151,14 @@ async def _xbox_xsts(session, ms_email, ms_pass, proxy=None):
 
     access_token = ms.get("access_token")
     if not access_token:
-        return None, None, f"MS_LOGIN_FAILED: {ms.get('error_description', str(ms))}"
+        return None, None, f"MS_FAILED: {ms.get('error_description', str(ms))}"
 
-    # Step 2
     try:
         async with session.post(
             "https://user.auth.xboxlive.com/user/authenticate",
-            json={
-                "Properties"  : {"AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": access_token},
-                "RelyingParty": "http://auth.xboxlive.com",
-                "TokenType"   : "JWT",
-            },
-            headers={"Content-Type": "application/json", "x-xbl-contract-version": "0"},
-            **kw
+            json={"Properties": {"AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": access_token},
+                  "RelyingParty": "http://auth.xboxlive.com", "TokenType": "JWT"},
+            headers={"Content-Type": "application/json", "x-xbl-contract-version": "0"}, **kw
         ) as r:
             xbl = await r.json(content_type=None)
     except Exception as e:
@@ -240,19 +167,14 @@ async def _xbox_xsts(session, ms_email, ms_pass, proxy=None):
     xbl_token = xbl.get("Token")
     userhash  = (xbl.get("DisplayClaims", {}).get("xui") or [{}])[0].get("uhs", "")
     if not xbl_token:
-        return None, None, f"XBL_NO_TOKEN"
+        return None, None, "XBL_NO_TOKEN"
 
-    # Step 3
     try:
         async with session.post(
             "https://xsts.auth.xboxlive.com/xsts/authorize",
-            json={
-                "Properties"  : {"SandboxId": "RETAIL", "UserTokens": [xbl_token]},
-                "RelyingParty": "http://xboxlive.com",
-                "TokenType"   : "JWT",
-            },
-            headers={"Content-Type": "application/json", "x-xbl-contract-version": "1"},
-            **kw
+            json={"Properties": {"SandboxId": "RETAIL", "UserTokens": [xbl_token]},
+                  "RelyingParty": "http://xboxlive.com", "TokenType": "JWT"},
+            headers={"Content-Type": "application/json", "x-xbl-contract-version": "1"}, **kw
         ) as r:
             xsts = await r.json(content_type=None)
     except Exception as e:
@@ -267,28 +189,18 @@ async def _xbox_xsts(session, ms_email, ms_pass, proxy=None):
 # ── Platform linking ──────────────────────────────────────────────────────────
 
 async def _link_psn(session, ticket, psn_code, proxy=None):
-    headers = {
-        "Content-Type"  : "application/json",
-        "Ubi-AppId"     : "86263886-327a-4328-ac69-527f0d20a237",
-        "Authorization" : f"Ubi_v1 t={ticket}",
-        "User-Agent"    : UA,
-    }
+    headers = _ubi_headers(f"Ubi_v1 t={ticket}")
     kw = {"ssl": False}
     if proxy:
         kw["proxy"] = proxy
     async with session.post(UBI_LINK_PSN, headers=headers, json={
-        "authorizationCode" : psn_code,
-        "redirectUri"       : "com.scee.psxandroid.scecompcall://redirect",
+        "authorizationCode": psn_code,
+        "redirectUri": "com.scee.psxandroid.scecompcall://redirect",
     }, **kw) as r:
         return r.status, await r.text()
 
 async def _link_xbl(session, ticket, xsts_token, userhash, proxy=None):
-    headers = {
-        "Content-Type"  : "application/json",
-        "Ubi-AppId"     : "86263886-327a-4328-ac69-527f0d20a237",
-        "Authorization" : f"Ubi_v1 t={ticket}",
-        "User-Agent"    : UA,
-    }
+    headers = _ubi_headers(f"Ubi_v1 t={ticket}")
     kw = {"ssl": False}
     if proxy:
         kw["proxy"] = proxy
@@ -299,34 +211,29 @@ async def _link_xbl(session, ticket, xsts_token, userhash, proxy=None):
 
 # ── Master flow ───────────────────────────────────────────────────────────────
 
-async def process_link(bot, user, console, ubi_email, ubi_pass, console_cred):
+async def process_link(bot, user, console, ubi_email, ubi_pass, console_cred, proxy=None):
     dm = await user.create_dm()
-    proxies = load_proxies()
-    proxy   = random.choice(proxies) if proxies else None
-
-    if proxy:
-        print(f"[PROXY] Using: {proxy}")
-    else:
-        print("[PROXY] No proxy — using direct connection. If 403, add residential proxies to proxies.txt")
 
     async with aiohttp.ClientSession() as session:
-        ticket, pid, twofa, debug = await _ubi_login(session, ubi_email, ubi_pass, proxy)
+        ticket, pid, err = await _ubi_login(session, ubi_email, ubi_pass, proxy)
 
-        if not ticket and not twofa:
-            return await _refund(user,
-                f"❌ Ubisoft login failed.\n```\n{debug[:600]}\n```\n"
-                "**Fix:** Add residential proxies to `proxies.txt` on the host machine.\n"
-                "Format: `ip:port:user:pass`\n(Credit refunded)"
-            )
+        if not ticket and not err.__class__ == str or (isinstance(err, str) and err.startswith("ERROR")):
+            # check if it's 2FA
+            pass
 
-        if twofa:
+        if not ticket and isinstance(err, str) and not err.startswith("HTTP") and not err.startswith("ERROR"):
+            # it's a 2FA ticket
+            twofa_ticket = err
             await _dm(user, "🔐 2FA detected. Reply with your 6-digit code (2 min).")
             code = await _wait(bot, user, dm, 120)
             if not code:
                 return await _refund(user, "❌ 2FA timed out. (Credit refunded)")
-            ticket, pid = await _ubi_submit_2fa(session, twofa, code, proxy)
+            ticket, pid = await _ubi_2fa(session, twofa_ticket, code, proxy)
             if not ticket:
                 return await _refund(user, "❌ 2FA code rejected. (Credit refunded)")
+
+        elif not ticket:
+            return await _refund(user, f"❌ Ubisoft login failed: `{err}`\n(Credit refunded)")
 
         await _dm(user, f"✅ Ubisoft login OK (`{pid}`). Linking…")
 
@@ -340,9 +247,9 @@ async def process_link(bot, user, console, ubi_email, ubi_pass, console_cred):
         elif console == "xbox":
             ms_email, ms_pass = console_cred.split(":", 1)
             await _dm(user, "⏳ Microsoft auth…")
-            xsts, userhash, err = await _xbox_xsts(session, ms_email, ms_pass, proxy)
+            xsts, userhash, xerr = await _xbox_xsts(session, ms_email, ms_pass, proxy)
             if not xsts:
-                return await _refund(user, f"❌ Microsoft auth failed: `{err}` (Credit refunded)")
+                return await _refund(user, f"❌ Microsoft auth failed: `{xerr}` (Credit refunded)")
             status, body = await _link_xbl(session, ticket, xsts, userhash, proxy)
             if status in (200, 201):
                 await _dm(user, "✅ **Xbox linked successfully!**")
@@ -417,7 +324,7 @@ class Links(commands.Cog):
             return await interaction.response.send_message("❌ No link credits. Use `/redeemkey` first.", ephemeral=True)
         embed = discord.Embed(
             title="🔗 Choose Console",
-            description="Pick the platform to link.\n\n**NFA accounts = instant. 2FA accounts = you'll be asked for the code.**",
+            description="Pick the platform to link.\n\n**NFA accounts link instantly — pure API, no browser.**",
             color=0x5865F2)
         await interaction.response.send_message(embed=embed, view=ConsoleSelectView(self.bot), ephemeral=True)
 
@@ -445,7 +352,7 @@ class ConsoleSelectView(discord.ui.View):
             if not raw_ms or ":" not in raw_ms:
                 add_user_credits(str(interaction.user.id), 1)
                 return await dm.send("❌ Invalid or timed out. (Credit refunded)")
-            await dm.send("⏳ Processing…")
+            await dm.send("⏳ Processing via API…")
             asyncio.create_task(process_link(self.bot, interaction.user, "xbox", ubi_email, ubi_pass, raw_ms))
         except Exception as e:
             add_user_credits(str(interaction.user.id), 1)
@@ -475,7 +382,7 @@ class ConsoleSelectView(discord.ui.View):
                 add_user_credits(str(interaction.user.id), 1)
                 return await dm.send("❌ Invalid or timed out. (Credit refunded)")
             ubi_email, ubi_pass = raw_ubi.split(":", 1)
-            await dm.send("⏳ Processing…")
+            await dm.send("⏳ Processing via API…")
             asyncio.create_task(process_link(self.bot, interaction.user, "ps", ubi_email, ubi_pass, psn_code))
         except Exception as e:
             add_user_credits(str(interaction.user.id), 1)
