@@ -1,5 +1,5 @@
 """
-checker_cog.py — Discord /check command with Debug Output
+checker_cog.py — Discord /check command
 """
 
 import asyncio
@@ -91,16 +91,26 @@ async def _check_one(session: aiohttp.ClientSession, email: str, password: str) 
         ticket = data.get("ticket")
         pid    = data.get("profileId") or data.get("userId")
         
-        # If we got a ticket, it's valid
+        # If we got a standard ticket, it's valid
         if ticket:
             return "VALID_NFA", f"{email}:{password} | UID:{pid}"
         if twofa:
             return "VALID_2FA", f"{email}:{password}"
             
-        # If the text contains "Username:" but also HTTP 403, strip the error
+        # Check if the text contains the account data AND the 403 error
         if "Username:" in text:
-            clean_text = text.split("HTTP 403")[0].strip()
+            # Split at the pipe before HTTP 403
+            if "| HTTP 403" in text:
+                clean_text = text.split("| HTTP 403")[0].strip()
+            elif "HTTP 403" in text:
+                clean_text = text.split("HTTP 403")[0].strip()
+            else:
+                clean_text = text
             return "VALID_NFA", clean_text
+            
+        # If it's just a 403 with no data, it's blocked
+        if status == 403:
+            return "DEBUG", f"{email}:{password} | HTTP 403 Blocked (No Data)"
             
         # If it's not valid, return the exact error
         return "DEBUG", f"{email}:{password} | HTTP {status} | {text[:100]}"
