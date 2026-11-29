@@ -1,6 +1,5 @@
 """
-links.py — Ubisoft account linking via live API (no Playwright).
-Uses app ID + session ID captured from live Ubisoft session.
+links.py — Ubisoft account linking via live API.
 """
 
 import asyncio
@@ -18,15 +17,13 @@ from discord.ext import commands
 import database as db
 import utils
 
-# ── Live Ubisoft credentials ─────────────────────────────────────────────────
 UBI_APP_ID     = "74e71609-1ddf-47da-9073-71ac3aa8c90c"
-UBI_SESSION_ID = "54d7c839-db2c-45dd-b93c-f3a8b6985197"
-
-UBI_SESSIONS = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
-UBI_LINK_PSN = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/psn"
-UBI_LINK_XBL = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/xbl"
-
-UA = "UbiServices_SDK_2019.Release.27_PC32_anDream"
+UBI_SESSION_ID = "c436e7c9-8cda-4716-abbf-91f013716fb6"
+DATADOME       = "2jV65mQGC0lvwjk3eGsNm_cxmKbcrM4aKSTmehQP7LrsuYraqdq92zidsepKR9O2ijRfGSMYT0h7nPwsU_xOrlKy1SFaBU12ake6w34KaY66G772NBV3fyz1MwWv3mi4"
+UBI_SESSIONS   = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
+UBI_LINK_PSN   = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/psn"
+UBI_LINK_XBL   = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/xbl"
+UA             = "UbiServices_SDK_2019.Release.27_PC32_anDream"
 
 PSN_OAUTH_URL = (
     "https://ca.account.sony.com/api/authz/v3/oauth/authorize"
@@ -37,7 +34,7 @@ PSN_OAUTH_URL = (
     "&scope=psn:mobile.v2.core%20psn:clientapp"
 )
 
-def _ubi_headers(auth: str) -> dict:
+def _headers(auth: str) -> dict:
     return {
         "Content-Type"              : "application/json",
         "Ubi-AppId"                 : UBI_APP_ID,
@@ -45,6 +42,7 @@ def _ubi_headers(auth: str) -> dict:
         "Authorization"             : auth,
         "User-Agent"                : UA,
         "Ubi-RequestedPlatformType" : "uplay",
+        "Cookie"                    : f"datadome={DATADOME}",
     }
 
 # ── Credit helpers ───────────────────────────────────────────────────────────
@@ -94,9 +92,13 @@ async def _wait(bot, user, dm, timeout=120.0):
 
 async def _ubi_login(session: aiohttp.ClientSession, email: str, password: str, proxy=None):
     token = base64.b64encode(f"{email}:{password}".encode()).decode()
-    headers = _ubi_headers(f"Basic {token}")
     try:
-        kwargs = {"headers": headers, "json": {}, "ssl": False, "timeout": aiohttp.ClientTimeout(total=20)}
+        kwargs = {
+            "headers" : _headers(f"Basic {token}"),
+            "json"    : {},
+            "ssl"     : False,
+            "timeout" : aiohttp.ClientTimeout(total=20),
+        }
         if proxy:
             kwargs["proxy"] = proxy
         async with session.post(UBI_SESSIONS, **kwargs) as r:
@@ -110,23 +112,23 @@ async def _ubi_login(session: aiohttp.ClientSession, email: str, password: str, 
         if ticket:
             return ticket, pid, None
         if twofa:
-            return None, None, twofa
-        return None, None, f"HTTP {status}: {data.get('message','unknown')}"
+            return None, None, ("2FA", twofa)
+        return None, None, ("FAIL", f"HTTP {status}: {data.get('message','unknown')}")
     except Exception as e:
-        return None, None, f"ERROR: {e}"
+        return None, None, ("ERR", str(e))
 
-async def _ubi_2fa(session: aiohttp.ClientSession, twofa_ticket: str, code: str, proxy=None):
-    headers = _ubi_headers(f"ubi_2fa_v1 t={twofa_ticket}")
-    headers["Ubi-2FACode"] = code
+async def _ubi_2fa(session, twofa_ticket, code, proxy=None):
+    h = _headers(f"ubi_2fa_v1 t={twofa_ticket}")
+    h["Ubi-2FACode"] = code
     try:
-        kwargs = {"headers": headers, "json": {}, "ssl": False, "timeout": aiohttp.ClientTimeout(total=20)}
+        kwargs = {"headers": h, "json": {}, "ssl": False, "timeout": aiohttp.ClientTimeout(total=20)}
         if proxy:
             kwargs["proxy"] = proxy
         async with session.post(UBI_SESSIONS, **kwargs) as r:
             data = await r.json(content_type=None)
-        ticket = data.get("ticket")
-        pid    = data.get("profileId") or data.get("userId")
-        return (ticket, pid) if ticket else (None, None)
+        t = data.get("ticket")
+        p = data.get("profileId") or data.get("userId")
+        return (t, p) if t else (None, None)
     except Exception:
         return None, None
 
@@ -189,22 +191,20 @@ async def _xbox_xsts(session, ms_email, ms_pass, proxy=None):
 # ── Platform linking ──────────────────────────────────────────────────────────
 
 async def _link_psn(session, ticket, psn_code, proxy=None):
-    headers = _ubi_headers(f"Ubi_v1 t={ticket}")
     kw = {"ssl": False}
     if proxy:
         kw["proxy"] = proxy
-    async with session.post(UBI_LINK_PSN, headers=headers, json={
+    async with session.post(UBI_LINK_PSN, headers=_headers(f"Ubi_v1 t={ticket}"), json={
         "authorizationCode": psn_code,
         "redirectUri": "com.scee.psxandroid.scecompcall://redirect",
     }, **kw) as r:
         return r.status, await r.text()
 
 async def _link_xbl(session, ticket, xsts_token, userhash, proxy=None):
-    headers = _ubi_headers(f"Ubi_v1 t={ticket}")
     kw = {"ssl": False}
     if proxy:
         kw["proxy"] = proxy
-    async with session.post(UBI_LINK_XBL, headers=headers, json={
+    async with session.post(UBI_LINK_XBL, headers=_headers(f"Ubi_v1 t={ticket}"), json={
         "xstsToken": f"XBL3.0 x={userhash};{xsts_token}",
     }, **kw) as r:
         return r.status, await r.text()
@@ -217,23 +217,18 @@ async def process_link(bot, user, console, ubi_email, ubi_pass, console_cred, pr
     async with aiohttp.ClientSession() as session:
         ticket, pid, err = await _ubi_login(session, ubi_email, ubi_pass, proxy)
 
-        if not ticket and not err.__class__ == str or (isinstance(err, str) and err.startswith("ERROR")):
-            # check if it's 2FA
-            pass
-
-        if not ticket and isinstance(err, str) and not err.startswith("HTTP") and not err.startswith("ERROR"):
-            # it's a 2FA ticket
-            twofa_ticket = err
-            await _dm(user, "🔐 2FA detected. Reply with your 6-digit code (2 min).")
-            code = await _wait(bot, user, dm, 120)
-            if not code:
-                return await _refund(user, "❌ 2FA timed out. (Credit refunded)")
-            ticket, pid = await _ubi_2fa(session, twofa_ticket, code, proxy)
-            if not ticket:
-                return await _refund(user, "❌ 2FA code rejected. (Credit refunded)")
-
-        elif not ticket:
-            return await _refund(user, f"❌ Ubisoft login failed: `{err}`\n(Credit refunded)")
+        if not ticket:
+            if err and err[0] == "2FA":
+                twofa_ticket = err[1]
+                await _dm(user, "🔐 2FA detected. Reply with your 6-digit code (2 min).")
+                code = await _wait(bot, user, dm, 120)
+                if not code:
+                    return await _refund(user, "❌ 2FA timed out. (Credit refunded)")
+                ticket, pid = await _ubi_2fa(session, twofa_ticket, code, proxy)
+                if not ticket:
+                    return await _refund(user, "❌ 2FA code rejected. (Credit refunded)")
+            else:
+                return await _refund(user, f"❌ Ubisoft login failed: `{err[1] if err else 'unknown'}`\n(Credit refunded)")
 
         await _dm(user, f"✅ Ubisoft login OK (`{pid}`). Linking…")
 
