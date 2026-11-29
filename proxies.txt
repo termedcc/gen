@@ -1,1 +1,1 @@
-geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-aurich
+curl -v -x http://frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-aurich_session-9Hj04ZU2_lifetime-30m@geo.iproyal.com:11205 -L https://ipv4.icanhazip.com
