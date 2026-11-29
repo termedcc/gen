@@ -46,7 +46,12 @@ async def _check_one(session: aiohttp.ClientSession, email: str, password: str) 
             timeout=aiohttp.ClientTimeout(total=15),
         ) as r:
             status = r.status
-            data   = await r.json(content_type=None)
+            text   = await r.text()
+            print(f"[CHECK] {email} → HTTP {status}: {text[:200]}")
+            try:
+                data = __import__('json').loads(text)
+            except Exception:
+                data = {}
 
         twofa  = data.get("twoFactorAuthenticationTicket")
         ticket = data.get("ticket")
