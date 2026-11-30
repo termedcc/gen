@@ -111,7 +111,7 @@ def _headers(auth: str, dd_cookie: str = "") -> dict:
 async def _solve_datadome(session: aiohttp.ClientSession, proxy_url: str, captcha_url: str = "") -> str | None:
     """Solve DataDome CAPTCHA via CapSolver. Returns datadome cookie value or None."""
     task_payload = {
-        "clientKey": CAPSOLVER_KEY,
+        "clientKey": SCRAPER_API_KEY,
         "task": {
             "type"       : "DatadomeSliderTask",
             "websiteURL" : "https://public-ubiservices.ubi.com/v3/profiles/sessions",
@@ -141,7 +141,7 @@ async def _solve_datadome(session: aiohttp.ClientSession, proxy_url: str, captch
         try:
             async with session.post(
                 "https://api.capsolver.com/getTaskResult",
-                json={"clientKey": CAPSOLVER_KEY, "taskId": task_id},
+                json={"clientKey": SCRAPER_API_KEY, "taskId": task_id},
                 ssl=False,
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as r:
