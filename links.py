@@ -1,5 +1,5 @@
 """
-links.py — Ubisoft account linking via live API with CapSolver.
+links.py — Ubisoft account linking via live API + CapSolver DataDome bypass.
 """
 
 import asyncio
@@ -20,13 +20,11 @@ import utils
 UBI_APP_ID        = "1068ef52-dfd2-4e62-8ac9-37a47e6c0b78"
 UBI_ORIGIN_APP_ID = "412802ed-8163-4642-a931-8299f209fecb"
 UBI_SESSION_ID    = "c436e7c9-8cda-4716-abbf-91f013716fb6"
+CAPSOLVER_KEY     = "CAP-4594202E842868C60292B156F021A9DBC42D0EA8EF5D0EBEE976ABF19DAAC7E2"
 UBI_SESSIONS      = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
 UBI_LINK_PSN      = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/psn"
 UBI_LINK_XBL      = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/xbl"
-UA                = "UbiServices_SDK_2019.Release.27_PC32_anDream"
-
-# CapSolver Config
-CAPSOLVER_KEY = "CAP-4594202E842868C60292B156F021A9DBC42D0EA8EF5D0EBEE976ABF19DAAC7E2"
+UA                = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
 PSN_OAUTH_URL = (
     "https://ca.account.sony.com/api/authz/v3/oauth/authorize"
@@ -37,7 +35,38 @@ PSN_OAUTH_URL = (
     "&scope=psn:mobile.v2.core%20psn:clientapp"
 )
 
-def _headers(auth: str, dd_cookie: str = None) -> dict:
+_RAW_PROXIES = [
+    # New datacenter proxies
+    "45.38.107.97:6014:nkqzjcbl:qxlj1mwjf8m2",
+    "64.137.96.74:6641:nkqzjcbl:qxlj1mwjf8m2",
+    "198.23.243.226:6361:nkqzjcbl:qxlj1mwjf8m2",
+    "38.154.185.97:6370:nkqzjcbl:qxlj1mwjf8m2",
+    "191.96.254.138:6185:nkqzjcbl:qxlj1mwjf8m2",
+    "198.46.161.42:5092:nkqzjcbl:qxlj1mwjf8m2",
+    "64.137.10.153:5803:nkqzjcbl:qxlj1mwjf8m2",
+    "104.164.49.38:7693:nkqzjcbl:qxlj1mwjf8m2",
+    "23.26.71.145:5628:nkqzjcbl:qxlj1mwjf8m2",
+    "104.239.107.47:5699:nkqzjcbl:qxlj1mwjf8m2",
+]
+
+PROXIES = []
+for _p in _RAW_PROXIES:
+    _parts = _p.split(":")
+    if len(_parts) == 4:
+        _h, _port, _u, _pw = _parts
+        PROXIES.append(f"http://{_u}:{_pw}@{_h}:{_port}")
+
+def _rproxy() -> str:
+    return random.choice(PROXIES)
+
+def _rproxy_bare(proxy_url: str) -> str:
+    p = proxy_url.replace("http://", "")
+    if "@" in p:
+        userpass, hostport = p.split("@", 1)
+        return f"{hostport}:{userpass}"
+    return p
+
+def _headers(auth: str, dd_cookie: str = "") -> dict:
     h = {
         "Content-Type"              : "application/json",
         "Ubi-AppId"                 : UBI_APP_ID,
@@ -55,137 +84,101 @@ def _headers(auth: str, dd_cookie: str = None) -> dict:
         h["Cookie"] = f"datadome={dd_cookie}"
     return h
 
-# ── Residential proxy pool ───────────────────────────────────────────────────
-_RAW_PROXIES = [
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-6XfQDXHm_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-C5Sulmk1_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-Uj4u9J50_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-67wtZQuF_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-7jhgpWOR_lifetime-30m",
-]
+# ── CapSolver ─────────────────────────────────────────────────────────────────
 
-PROXIES = []
-for _p in _RAW_PROXIES:
-    _parts = _p.split(":")
-    if len(_parts) == 4:
-        _host, _port, _user, _pwd = _parts
-        PROXIES.append(f"http://{_user}:{_pwd}@{_host}:{_port}")
-
-def _rproxy() -> str:
-    return random.choice(PROXIES)
-
-# ── Credit helpers ───────────────────────────────────────────────────────────
-def get_user_credits(user_id: str) -> int:
-    return db.get_config("user_credits", {}).get(str(user_id), 0)
-
-def add_user_credits(user_id: str, amount: int):
-    c = db.get_config("user_credits", {})
-    c[str(user_id)] = c.get(str(user_id), 0) + amount
-    db.set_config("user_credits", c)
-
-def remove_user_credits(user_id: str, amount: int) -> bool:
-    c = db.get_config("user_credits", {})
-    cur = c.get(str(user_id), 0)
-    if cur >= amount:
-        c[str(user_id)] = cur - amount
-        db.set_config("user_credits", c)
-        return True
-    return False
-
-# ── DM helpers ───────────────────────────────────────────────────────────────
-async def _dm(user, text: str):
-    try:
-        await user.send(text)
-    except Exception:
-        pass
-
-async def _refund(user, text: str):
-    add_user_credits(str(user.id), 1)
-    await _dm(user, text)
-
-def _check(user, dm):
-    def inner(m):
-        return m.author.id == user.id and m.channel.id == dm.id
-    return inner
-
-async def _wait(bot, user, dm, timeout=120.0):
-    try:
-        msg = await bot.wait_for("message", timeout=timeout, check=_check(user, dm))
-        return msg.content.strip()
-    except asyncio.TimeoutError:
-        return None
-
-# ── DataDome Solver ──────────────────────────────────────────────────────────
-async def _get_datadome_cookie(session, proxy):
-    payload = {
+async def _solve_datadome(session: aiohttp.ClientSession, proxy_url: str, captcha_url: str = "") -> str | None:
+    task_payload = {
         "clientKey": CAPSOLVER_KEY,
         "task": {
-            "type": "DatadomeSliderTask",
-            "websiteURL": "https://public-ubiservices.ubi.com/v3/profiles/sessions",
-            "captchaUrl": "https://geo.captcha-delivery.com/captcha/",
-            "proxy": proxy.replace("http://", ""),
-            "userAgent": UA,
+            "type"       : "DatadomeSliderTask",
+            "websiteURL" : "https://public-ubiservices.ubi.com/v3/profiles/sessions",
+            "captchaUrl" : captcha_url or "https://geo.captcha-delivery.com/captcha/",
+            "proxy"      : _rproxy_bare(proxy_url),
+            "userAgent"  : UA,
         }
     }
     try:
-        async with session.post("https://api.capsolver.com/createTask", json=payload, ssl=False) as r:
+        async with session.post(
+            "https://api.capsolver.com/createTask",
+            json=task_payload, ssl=False,
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as r:
             data = await r.json(content_type=None)
-        task_id = data.get("taskId")
-        if not task_id:
-            return None
-
-        for _ in range(20):
-            await asyncio.sleep(3)
-            async with session.post("https://api.capsolver.com/getTaskResult",
-                                    json={"clientKey": CAPSOLVER_KEY, "taskId": task_id},
-                                    ssl=False) as r:
-                result = await r.json(content_type=None)
-            if result.get("status") == "ready":
-                return result.get("solution", {}).get("cookie")
     except Exception:
-        pass
+        return None
+
+    task_id = data.get("taskId")
+    if not task_id:
+        return None
+
+    for _ in range(24):
+        await asyncio.sleep(3)
+        try:
+            async with session.post(
+                "https://api.capsolver.com/getTaskResult",
+                json={"clientKey": CAPSOLVER_KEY, "taskId": task_id},
+                ssl=False, timeout=aiohttp.ClientTimeout(total=10),
+            ) as r:
+                result = await r.json(content_type=None)
+        except Exception:
+            continue
+        if result.get("status") == "ready":
+            cookie = result.get("solution", {}).get("cookie", "")
+            if cookie.startswith("datadome="):
+                cookie = cookie.split("=", 1)[1]
+            return cookie or None
+        if result.get("status") == "failed":
+            return None
     return None
 
 # ── Ubisoft login ─────────────────────────────────────────────────────────────
-async def _ubi_login(session: aiohttp.ClientSession, email: str, password: str, proxy=None):
+
+async def _ubi_login(session: aiohttp.ClientSession, email: str, password: str, proxy: str):
     token = base64.b64encode(f"{email}:{password}".encode()).decode()
-    
-    # Solve DataDome
-    dd_cookie = await _get_datadome_cookie(session, proxy) if proxy else None
-    
+
+    async def _post(dd_cookie=""):
+        async with session.post(
+            UBI_SESSIONS,
+            headers=_headers(f"Basic {token}", dd_cookie),
+            json={}, ssl=False, proxy=proxy,
+            timeout=aiohttp.ClientTimeout(total=20),
+        ) as r:
+            return r.status, await r.json(content_type=None)
+
     try:
-        kwargs = {
-            "headers" : _headers(f"Basic {token}", dd_cookie),
-            "json"    : {},
-            "ssl"     : False,
-            "timeout" : aiohttp.ClientTimeout(total=20),
-        }
-        if proxy:
-            kwargs["proxy"] = proxy
-        async with session.post(UBI_SESSIONS, **kwargs) as r:
-            status = r.status
-            data   = await r.json(content_type=None)
-
-        twofa  = data.get("twoFactorAuthenticationTicket")
-        ticket = data.get("ticket")
-        pid    = data.get("profileId") or data.get("userId")
-
-        if ticket:
-            return ticket, pid, None
-        if twofa:
-            return None, None, ("2FA", twofa)
-        return None, None, ("FAIL", f"HTTP {status}: {data.get('message','unknown')}")
+        status, data = await _post()
     except Exception as e:
         return None, None, ("ERR", str(e))
 
-async def _ubi_2fa(session, twofa_ticket, code, proxy=None):
+    # DataDome CAPTCHA
+    captcha_url = data.get("url", "")
+    if status == 403 and "captcha-delivery.com" in captcha_url:
+        dd = await _solve_datadome(session, proxy, captcha_url)
+        if not dd:
+            return None, None, ("ERR", "captcha_unsolved")
+        try:
+            status, data = await _post(dd)
+        except Exception as e:
+            return None, None, ("ERR", str(e))
+
+    twofa  = data.get("twoFactorAuthenticationTicket")
+    ticket = data.get("ticket")
+    pid    = data.get("profileId") or data.get("userId")
+
+    if ticket:
+        return ticket, pid, None
+    if twofa:
+        return None, None, ("2FA", twofa)
+    return None, None, ("FAIL", f"HTTP {status}: {data.get('message','unknown')}")
+
+async def _ubi_2fa(session, twofa_ticket, code, proxy):
     h = _headers(f"ubi_2fa_v1 t={twofa_ticket}")
     h["Ubi-2FACode"] = code
     try:
-        kwargs = {"headers": h, "json": {}, "ssl": False, "timeout": aiohttp.ClientTimeout(total=20)}
-        if proxy:
-            kwargs["proxy"] = proxy
-        async with session.post(UBI_SESSIONS, **kwargs) as r:
+        async with session.post(
+            UBI_SESSIONS, headers=h, json={},
+            ssl=False, proxy=proxy, timeout=aiohttp.ClientTimeout(total=20),
+        ) as r:
             data = await r.json(content_type=None)
         t = data.get("ticket")
         p = data.get("profileId") or data.get("userId")
@@ -194,11 +187,9 @@ async def _ubi_2fa(session, twofa_ticket, code, proxy=None):
         return None, None
 
 # ── Xbox XSTS ────────────────────────────────────────────────────────────────
-async def _xbox_xsts(session, ms_email, ms_pass, proxy=None):
-    kw = {"ssl": False}
-    if proxy:
-        kw["proxy"] = proxy
 
+async def _xbox_xsts(session, ms_email, ms_pass, proxy):
+    kw = {"ssl": False, "proxy": proxy}
     try:
         async with session.post(
             "https://login.live.com/oauth20_token.srf",
@@ -245,32 +236,67 @@ async def _xbox_xsts(session, ms_email, ms_pass, proxy=None):
     xsts_token = xsts.get("Token")
     if not xsts_token:
         return None, None, f"XSTS_FAILED XErr={xsts.get('XErr')}"
-
     return xsts_token, userhash, None
 
 # ── Platform linking ──────────────────────────────────────────────────────────
-async def _link_psn(session, ticket, psn_code, proxy=None):
-    kw = {"ssl": False}
-    if proxy:
-        kw["proxy"] = proxy
-    async with session.post(UBI_LINK_PSN, headers=_headers(f"Ubi_v1 t={ticket}"), json={
-        "authorizationCode": psn_code,
-        "redirectUri": "com.scee.psxandroid.scecompcall://redirect",
-    }, **kw) as r:
+
+async def _link_psn(session, ticket, psn_code, proxy):
+    async with session.post(UBI_LINK_PSN,
+        headers=_headers(f"Ubi_v1 t={ticket}"),
+        json={"authorizationCode": psn_code,
+              "redirectUri": "com.scee.psxandroid.scecompcall://redirect"},
+        ssl=False, proxy=proxy) as r:
         return r.status, await r.text()
 
-async def _link_xbl(session, ticket, xsts_token, userhash, proxy=None):
-    kw = {"ssl": False}
-    if proxy:
-        kw["proxy"] = proxy
-    async with session.post(UBI_LINK_XBL, headers=_headers(f"Ubi_v1 t={ticket}"), json={
-        "xstsToken": f"XBL3.0 x={userhash};{xsts_token}",
-    }, **kw) as r:
+async def _link_xbl(session, ticket, xsts_token, userhash, proxy):
+    async with session.post(UBI_LINK_XBL,
+        headers=_headers(f"Ubi_v1 t={ticket}"),
+        json={"xstsToken": f"XBL3.0 x={userhash};{xsts_token}"},
+        ssl=False, proxy=proxy) as r:
         return r.status, await r.text()
+
+# ── DM helpers ───────────────────────────────────────────────────────────────
+
+def get_user_credits(user_id: str) -> int:
+    return db.get_config("user_credits", {}).get(str(user_id), 0)
+
+def add_user_credits(user_id: str, amount: int):
+    c = db.get_config("user_credits", {})
+    c[str(user_id)] = c.get(str(user_id), 0) + amount
+    db.set_config("user_credits", c)
+
+def remove_user_credits(user_id: str, amount: int) -> bool:
+    c = db.get_config("user_credits", {})
+    cur = c.get(str(user_id), 0)
+    if cur >= amount:
+        c[str(user_id)] = cur - amount
+        db.set_config("user_credits", c)
+        return True
+    return False
+
+async def _dm(user, text):
+    try: await user.send(text)
+    except Exception: pass
+
+async def _refund(user, text):
+    add_user_credits(str(user.id), 1)
+    await _dm(user, text)
+
+def _check(user, dm):
+    def inner(m): return m.author.id == user.id and m.channel.id == dm.id
+    return inner
+
+async def _wait(bot, user, dm, timeout=120.0):
+    try:
+        msg = await bot.wait_for("message", timeout=timeout, check=_check(user, dm))
+        return msg.content.strip()
+    except asyncio.TimeoutError:
+        return None
 
 # ── Master flow ───────────────────────────────────────────────────────────────
+
 async def process_link(bot, user, console, ubi_email, ubi_pass, console_cred):
-    dm = await user.create_dm()
+    dm    = await user.create_dm()
     proxy = _rproxy()
 
     async with aiohttp.ClientSession() as session:
@@ -311,6 +337,7 @@ async def process_link(bot, user, console, ubi_email, ubi_pass, console_cred):
                 await _refund(user, f"❌ Xbox link failed HTTP {status}:\n```{body[:300]}```\n(Credit refunded)")
 
 # ── Cog ───────────────────────────────────────────────────────────────────────
+
 class Links(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -381,6 +408,7 @@ class Links(commands.Cog):
             color=0x5865F2)
         await interaction.response.send_message(embed=embed, view=ConsoleSelectView(self.bot), ephemeral=True)
 
+
 class ConsoleSelectView(discord.ui.View):
     def __init__(self, bot):
         super().__init__(timeout=120)
@@ -439,6 +467,7 @@ class ConsoleSelectView(discord.ui.View):
         except Exception as e:
             add_user_credits(str(interaction.user.id), 1)
             await _dm(interaction.user, f"❌ Error: `{e}` (Credit refunded)")
+
 
 async def setup(bot):
     await bot.add_cog(Links(bot))
