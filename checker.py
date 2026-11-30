@@ -17,7 +17,8 @@ from discord.ext import commands
 
 import utils
 
-UBI_APP_ID     = "74e71609-1ddf-47da-9073-71ac3aa8c90c"
+UBI_APP_ID        = "1068ef52-dfd2-4e62-8ac9-37a47e6c0b78"
+UBI_ORIGIN_APP_ID = "412802ed-8163-4642-a931-8299f209fecb"
 UBI_SESSION_ID = "c436e7c9-8cda-4716-abbf-91f013716fb6"
 UBI_SESSIONS   = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
 UA             = "UbiServices_SDK_2019.Release.27_PC32_anDream"
@@ -68,10 +69,15 @@ def _headers(auth: str) -> dict:
     return {
         "Content-Type"              : "application/json",
         "Ubi-AppId"                 : UBI_APP_ID,
+        "Ubi-Origin-AppId"          : UBI_ORIGIN_APP_ID,
         "Ubi-SessionId"             : UBI_SESSION_ID,
         "Authorization"             : auth,
         "User-Agent"                : UA,
         "Ubi-RequestedPlatformType" : "uplay",
+        "Accept"                    : "application/json",
+        "Origin"                    : "https://connect.ubisoft.com",
+        "Sec-Fetch-Site"            : "cross-site",
+        "Sec-Fetch-Mode"            : "cors",
     }
 
 
