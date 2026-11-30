@@ -366,3 +366,79 @@ class Links(commands.Cog):
 
     @app_commands.command(name="balance", description="Check your link credit balance.")
     async def balance(self, interaction: discord.Interaction):
+        c = get_user_credits(str(interaction.user.id))
+        await interaction.response.send_message(
+            embed=discord.Embed(title="🎟️ Balance", description=f"**{c}** link credit(s).", color=0x5865F2),
+            ephemeral=True)
+
+    @app_commands.command(name="linknow", description="Link a console to Ubisoft.")
+    async def linknow(self, interaction: discord.Interaction):
+        if get_user_credits(str(interaction.user.id)) <= 0:
+            return await interaction.response.send_message("❌ No link credits. Use `/redeemkey` first.", ephemeral=True)
+        embed = discord.Embed(
+            title="🔗 Choose Console",
+            description="Pick the platform to link.\n\n**NFA accounts link instantly — pure API, no browser.**",
+            color=0x5865F2)
+        await interaction.response.send_message(embed=embed, view=ConsoleSelectView(self.bot), ephemeral=True)
+
+class ConsoleSelectView(discord.ui.View):
+    def __init__(self, bot):
+        super().__init__(timeout=120)
+        self.bot = bot
+
+    @discord.ui.button(label="Xbox", style=discord.ButtonStyle.success, emoji="🎮")
+    async def xbox_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not remove_user_credits(str(interaction.user.id), 1):
+            return await interaction.response.send_message("❌ No credits.", ephemeral=True)
+        await interaction.response.send_message("⏳ Check your DMs.", ephemeral=True)
+        try:
+            dm = await interaction.user.create_dm()
+            await dm.send("**Step 1/2 — Ubisoft**\nSend: `email:password`")
+            raw_ubi = await _wait(self.bot, interaction.user, dm, 60)
+            if not raw_ubi or ":" not in raw_ubi:
+                add_user_credits(str(interaction.user.id), 1)
+                return await dm.send("❌ Invalid or timed out. (Credit refunded)")
+            ubi_email, ubi_pass = raw_ubi.split(":", 1)
+            await dm.send("**Step 2/2 — Microsoft**\nSend: `email:password`")
+            raw_ms = await _wait(self.bot, interaction.user, dm, 60)
+            if not raw_ms or ":" not in raw_ms:
+                add_user_credits(str(interaction.user.id), 1)
+                return await dm.send("❌ Invalid or timed out. (Credit refunded)")
+            await dm.send("⏳ Processing via API…")
+            asyncio.create_task(process_link(self.bot, interaction.user, "xbox", ubi_email, ubi_pass, raw_ms))
+        except Exception as e:
+            add_user_credits(str(interaction.user.id), 1)
+            await _dm(interaction.user, f"❌ Error: `{e}` (Credit refunded)")
+
+    @discord.ui.button(label="PlayStation", style=discord.ButtonStyle.primary, emoji="🎮")
+    async def ps_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not remove_user_credits(str(interaction.user.id), 1):
+            return await interaction.response.send_message("❌ No credits.", ephemeral=True)
+        await interaction.response.send_message("⏳ Check your DMs.", ephemeral=True)
+        try:
+            dm = await interaction.user.create_dm()
+            await dm.send(
+                f"**Step 1/2 — PSN code**\nOpen Safari/Chrome logged into PSN → go to:\n`{PSN_OAUTH_URL}`\n\nPaste the full redirect URL here.")
+            url_raw = await _wait(self.bot, interaction.user, dm, 180)
+            if not url_raw:
+                add_user_credits(str(interaction.user.id), 1)
+                return await dm.send("❌ Timed out. (Credit refunded)")
+            match = re.search(r"code=([^&\s]+)", url_raw)
+            if not match:
+                add_user_credits(str(interaction.user.id), 1)
+                return await dm.send("❌ No code in URL. (Credit refunded)")
+            psn_code = match.group(1)
+            await dm.send("**Step 2/2 — Ubisoft**\nSend: `email:password`")
+            raw_ubi = await _wait(self.bot, interaction.user, dm, 60)
+            if not raw_ubi or ":" not in raw_ubi:
+                add_user_credits(str(interaction.user.id), 1)
+                return await dm.send("❌ Invalid or timed out. (Credit refunded)")
+            ubi_email, ubi_pass = raw_ubi.split(":", 1)
+            await dm.send("⏳ Processing via API…")
+            asyncio.create_task(process_link(self.bot, interaction.user, "ps", ubi_email, ubi_pass, psn_code))
+        except Exception as e:
+            add_user_credits(str(interaction.user.id), 1)
+            await _dm(interaction.user, f"❌ Error: `{e}` (Credit refunded)")
+
+async def setup(bot):
+    await bot.add_cog(Links(bot))
