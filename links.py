@@ -20,7 +20,7 @@ import utils
 UBI_APP_ID        = "1068ef52-dfd2-4e62-8ac9-37a47e6c0b78"
 UBI_ORIGIN_APP_ID = "412802ed-8163-4642-a931-8299f209fecb"
 UBI_SESSION_ID    = "c436e7c9-8cda-4716-abbf-91f013716fb6"
-CAPSOLVER_KEY     = "CAP-4594202E842868C60292B156F021A9DBC42D0EA8EF5D0EBEE976ABF19DAAC7E2"
+SCRAPER_API_KEY   = "b7fd7d75aee2ce6a5c65020d1b80a4a2"
 UBI_SESSIONS      = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
 UBI_LINK_PSN      = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/psn"
 UBI_LINK_XBL      = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/xbl"
@@ -36,6 +36,32 @@ PSN_OAUTH_URL = (
 )
 
 _RAW_PROXIES = [
+    # iProyal residential
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-6XfQDXHm_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-C5Sulmk1_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-Uj4u9J50_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-67wtZQuF_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-7jhgpWOR_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-Q6TLjFKu_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-T7pzfC4N_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-eVR0cyo1_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-zSBxWyNp_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-KcyoSiDg_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-Ab8LWgT3_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-EWS6UkGj_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-6DmRaRJk_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-MhxJK9un_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-G40UlrqC_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-QVHllwno_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-XtinQRic_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-05Pw9Xoo_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-Z5ryytyU_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-shbDxPmO_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-xDNaiLwr_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-vgNc7Adi_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-9pnYWhX0_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-OqKMMzMh_lifetime-30m",
+    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-H6qn0FYj_lifetime-30m",
     # New datacenter proxies
     "45.38.107.97:6014:nkqzjcbl:qxlj1mwjf8m2",
     "64.137.96.74:6641:nkqzjcbl:qxlj1mwjf8m2",
@@ -87,48 +113,41 @@ def _headers(auth: str, dd_cookie: str = "") -> dict:
 # ── CapSolver ─────────────────────────────────────────────────────────────────
 
 async def _solve_datadome(session: aiohttp.ClientSession, proxy_url: str, captcha_url: str = "") -> str | None:
-    task_payload = {
-        "clientKey": CAPSOLVER_KEY,
-        "task": {
-            "type"       : "DatadomeSliderTask",
-            "websiteURL" : "https://public-ubiservices.ubi.com/v3/profiles/sessions",
-            "captchaUrl" : captcha_url or "https://geo.captcha-delivery.com/captcha/",
-            "proxy"      : _rproxy_bare(proxy_url),
-            "userAgent"  : UA,
-        }
-    }
+    """
+    Solve DataDome via ScraperAPI.
+    ScraperAPI handles the CAPTCHA and returns the solved datadome cookie.
+    """
+    target_url = captcha_url or "https://public-ubiservices.ubi.com/v3/profiles/sessions"
+    scraper_url = (
+        f"http://api.scraperapi.com"
+        f"?api_key=b7fd7d75aee2ce6a5c65020d1b80a4a2"
+        f"&url={target_url}"
+        f"&render=true"
+        f"&keep_headers=true"
+    )
     try:
-        async with session.post(
-            "https://api.capsolver.com/createTask",
-            json=task_payload, ssl=False,
-            timeout=aiohttp.ClientTimeout(total=15),
+        async with session.get(
+            scraper_url,
+            ssl=False,
+            timeout=aiohttp.ClientTimeout(total=60),
         ) as r:
-            data = await r.json(content_type=None)
+            # ScraperAPI returns solved cookies in response headers
+            set_cookie = r.headers.get("set-cookie", "")
+            cookies    = dict(r.cookies)
+
+            # Try to extract datadome from cookies
+            dd = cookies.get("datadome") or cookies.get("DataDome")
+            if dd:
+                return str(dd)
+
+            # Try set-cookie header
+            if "datadome=" in set_cookie:
+                for part in set_cookie.split(";"):
+                    part = part.strip()
+                    if part.startswith("datadome="):
+                        return part.split("=", 1)[1]
     except Exception:
-        return None
-
-    task_id = data.get("taskId")
-    if not task_id:
-        return None
-
-    for _ in range(24):
-        await asyncio.sleep(3)
-        try:
-            async with session.post(
-                "https://api.capsolver.com/getTaskResult",
-                json={"clientKey": CAPSOLVER_KEY, "taskId": task_id},
-                ssl=False, timeout=aiohttp.ClientTimeout(total=10),
-            ) as r:
-                result = await r.json(content_type=None)
-        except Exception:
-            continue
-        if result.get("status") == "ready":
-            cookie = result.get("solution", {}).get("cookie", "")
-            if cookie.startswith("datadome="):
-                cookie = cookie.split("=", 1)[1]
-            return cookie or None
-        if result.get("status") == "failed":
-            return None
+        pass
     return None
 
 # ── Ubisoft login ─────────────────────────────────────────────────────────────
