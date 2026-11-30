@@ -17,7 +17,8 @@ from discord.ext import commands
 import database as db
 import utils
 
-UBI_APP_ID     = "74e71609-1ddf-47da-9073-71ac3aa8c90c"
+UBI_APP_ID        = "1068ef52-dfd2-4e62-8ac9-37a47e6c0b78"
+UBI_ORIGIN_APP_ID = "412802ed-8163-4642-a931-8299f209fecb"
 UBI_SESSION_ID = "c436e7c9-8cda-4716-abbf-91f013716fb6"
 DATADOME       = "2jV65mQGC0lvwjk3eGsNm_cxmKbcrM4aKSTmehQP7LrsuYraqdq92zidsepKR9O2ijRfGSMYT0h7nPwsU_xOrlKy1SFaBU12ake6w34KaY66G772NBV3fyz1MwWv3mi4"
 UBI_SESSIONS   = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
@@ -38,11 +39,15 @@ def _headers(auth: str) -> dict:
     return {
         "Content-Type"              : "application/json",
         "Ubi-AppId"                 : UBI_APP_ID,
+        "Ubi-Origin-AppId"          : UBI_ORIGIN_APP_ID,
         "Ubi-SessionId"             : UBI_SESSION_ID,
         "Authorization"             : auth,
         "User-Agent"                : UA,
         "Ubi-RequestedPlatformType" : "uplay",
-        "Cookie"                    : f"datadome={DATADOME}",
+        "Accept"                    : "application/json",
+        "Origin"                    : "https://connect.ubisoft.com",
+        "Sec-Fetch-Site"            : "cross-site",
+        "Sec-Fetch-Mode"            : "cors",
     }
 
 # ── Credit helpers ───────────────────────────────────────────────────────────
