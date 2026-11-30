@@ -1,4 +1,5 @@
 """
+links.py — Ubisoft account linking via live API.
 """
 
 import asyncio
@@ -19,11 +20,12 @@ import utils
 UBI_APP_ID        = "1068ef52-dfd2-4e62-8ac9-37a47e6c0b78"
 UBI_ORIGIN_APP_ID = "412802ed-8163-4642-a931-8299f209fecb"
 UBI_SESSION_ID    = "c436e7c9-8cda-4716-abbf-91f013716fb6"
-SCRAPER_API_KEY   = "b7fd7d75aee2ce6a5c65020d1b80a4a2"
 UBI_SESSIONS      = "https://public-ubiservices.ubi.com/v3/profiles/sessions"
 UBI_LINK_PSN      = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/psn"
 UBI_LINK_XBL      = "https://public-ubiservices.ubi.com/v3/profiles/me/linked-providers/xbl"
 UA                = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
+SCRAPER_API_KEY   = "b7fd7d75aee2ce6a5c65020d1b80a4a2"
 
 PSN_OAUTH_URL = (
     "https://ca.account.sony.com/api/authz/v3/oauth/authorize"
@@ -35,33 +37,8 @@ PSN_OAUTH_URL = (
 )
 
 _RAW_PROXIES = [
-    # iProyal residential
     "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-6XfQDXHm_lifetime-30m",
     "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-C5Sulmk1_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-Uj4u9J50_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-67wtZQuF_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-7jhgpWOR_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-Q6TLjFKu_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-T7pzfC4N_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-eVR0cyo1_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-zSBxWyNp_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-KcyoSiDg_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-Ab8LWgT3_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-EWS6UkGj_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-6DmRaRJk_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-MhxJK9un_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-G40UlrqC_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-QVHllwno_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-XtinQRic_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-05Pw9Xoo_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-Z5ryytyU_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-shbDxPmO_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-xDNaiLwr_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-vgNc7Adi_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-9pnYWhX0_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-OqKMMzMh_lifetime-30m",
-    "geo.iproyal.com:11205:frMh5PhW17JjkLUp:nEmTZMdjuUnQfrPC_country-de_city-drengenburg_session-H6qn0FYj_lifetime-30m",
-    # New datacenter proxies
     "45.38.107.97:6014:nkqzjcbl:qxlj1mwjf8m2",
     "64.137.96.74:6641:nkqzjcbl:qxlj1mwjf8m2",
     "198.23.243.226:6361:nkqzjcbl:qxlj1mwjf8m2",
@@ -84,13 +61,6 @@ for _p in _RAW_PROXIES:
 def _rproxy() -> str:
     return random.choice(PROXIES)
 
-def _rproxy_bare(proxy_url: str) -> str:
-    p = proxy_url.replace("http://", "")
-    if "@" in p:
-        userpass, hostport = p.split("@", 1)
-        return f"{hostport}:{userpass}"
-    return p
-
 def _headers(auth: str, dd_cookie: str = "") -> dict:
     h = {
         "Content-Type"              : "application/json",
@@ -109,15 +79,7 @@ def _headers(auth: str, dd_cookie: str = "") -> dict:
         h["Cookie"] = f"datadome={dd_cookie}"
     return h
 
-
-
-# ── Ubisoft login ─────────────────────────────────────────────────────────────
-
 async def _scraper_post(session: aiohttp.ClientSession, auth: str, dd_cookie: str = "") -> tuple:
-    """
-    Route the Ubisoft session POST through ScraperAPI.
-    ScraperAPI handles DataDome automatically on their end.
-    """
     import urllib.parse
     target = urllib.parse.quote(UBI_SESSIONS, safe="")
     scraper_url = f"http://api.scraperapi.com?api_key={SCRAPER_API_KEY}&url={target}&keep_headers=true&device_type=mobile"
@@ -143,7 +105,6 @@ async def _scraper_post(session: aiohttp.ClientSession, auth: str, dd_cookie: st
 async def _ubi_login(session: aiohttp.ClientSession, email: str, password: str, proxy: str):
     token = base64.b64encode(f"{email}:{password}".encode()).decode()
 
-    # Route through ScraperAPI — bypasses DataDome automatically
     status, data = await _scraper_post(session, f"Basic {token}")
     if status == 0:
         return None, None, ("ERR", data.get("error", "network_error"))
@@ -172,8 +133,6 @@ async def _ubi_2fa(session, twofa_ticket, code, proxy):
         return (t, p) if t else (None, None)
     except Exception:
         return None, None
-
-# ── Xbox XSTS ────────────────────────────────────────────────────────────────
 
 async def _xbox_xsts(session, ms_email, ms_pass, proxy):
     kw = {"ssl": False, "proxy": proxy}
@@ -225,8 +184,6 @@ async def _xbox_xsts(session, ms_email, ms_pass, proxy):
         return None, None, f"XSTS_FAILED XErr={xsts.get('XErr')}"
     return xsts_token, userhash, None
 
-# ── Platform linking ──────────────────────────────────────────────────────────
-
 async def _link_psn(session, ticket, psn_code, proxy):
     async with session.post(UBI_LINK_PSN,
         headers=_headers(f"Ubi_v1 t={ticket}"),
@@ -241,8 +198,6 @@ async def _link_xbl(session, ticket, xsts_token, userhash, proxy):
         json={"xstsToken": f"XBL3.0 x={userhash};{xsts_token}"},
         ssl=False, proxy=proxy) as r:
         return r.status, await r.text()
-
-# ── DM helpers ───────────────────────────────────────────────────────────────
 
 def get_user_credits(user_id: str) -> int:
     return db.get_config("user_credits", {}).get(str(user_id), 0)
@@ -279,8 +234,6 @@ async def _wait(bot, user, dm, timeout=120.0):
         return msg.content.strip()
     except asyncio.TimeoutError:
         return None
-
-# ── Master flow ───────────────────────────────────────────────────────────────
 
 async def process_link(bot, user, console, ubi_email, ubi_pass, console_cred):
     dm    = await user.create_dm()
@@ -322,8 +275,6 @@ async def process_link(bot, user, console, ubi_email, ubi_pass, console_cred):
                 await _dm(user, "✅ **Xbox linked successfully!**")
             else:
                 await _refund(user, f"❌ Xbox link failed HTTP {status}:\n```{body[:300]}```\n(Credit refunded)")
-
-# ── Cog ───────────────────────────────────────────────────────────────────────
 
 class Links(commands.Cog):
     def __init__(self, bot):
@@ -395,7 +346,6 @@ class Links(commands.Cog):
             color=0x5865F2)
         await interaction.response.send_message(embed=embed, view=ConsoleSelectView(self.bot), ephemeral=True)
 
-
 class ConsoleSelectView(discord.ui.View):
     def __init__(self, bot):
         super().__init__(timeout=120)
@@ -454,7 +404,6 @@ class ConsoleSelectView(discord.ui.View):
         except Exception as e:
             add_user_credits(str(interaction.user.id), 1)
             await _dm(interaction.user, f"❌ Error: `{e}` (Credit refunded)")
-
 
 async def setup(bot):
     await bot.add_cog(Links(bot))
