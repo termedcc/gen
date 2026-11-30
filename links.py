@@ -1,5 +1,4 @@
 """
-links.py — Ubisoft account linking via live API + CapSolver DataDome bypass.
 """
 
 import asyncio
@@ -110,75 +109,44 @@ def _headers(auth: str, dd_cookie: str = "") -> dict:
         h["Cookie"] = f"datadome={dd_cookie}"
     return h
 
-# ── CapSolver ─────────────────────────────────────────────────────────────────
 
-async def _solve_datadome(session: aiohttp.ClientSession, proxy_url: str, captcha_url: str = "") -> str | None:
+
+# ── Ubisoft login ─────────────────────────────────────────────────────────────
+
+async def _scraper_post(session: aiohttp.ClientSession, auth: str, dd_cookie: str = "") -> tuple:
     """
-    Solve DataDome via ScraperAPI.
-    ScraperAPI handles the CAPTCHA and returns the solved datadome cookie.
+    Route the Ubisoft session POST through ScraperAPI.
+    ScraperAPI handles DataDome automatically on their end.
     """
-    target_url = captcha_url or "https://public-ubiservices.ubi.com/v3/profiles/sessions"
-    scraper_url = (
-        f"http://api.scraperapi.com"
-        f"?api_key=b7fd7d75aee2ce6a5c65020d1b80a4a2"
-        f"&url={target_url}"
-        f"&render=true"
-        f"&keep_headers=true"
-    )
+    import urllib.parse
+    target = urllib.parse.quote(UBI_SESSIONS, safe="")
+    scraper_url = f"http://api.scraperapi.com?api_key={SCRAPER_API_KEY}&url={target}&keep_headers=true&device_type=mobile"
+
+    h = _headers(auth, dd_cookie)
     try:
-        async with session.get(
+        async with session.post(
             scraper_url,
+            headers=h,
+            json={},
             ssl=False,
             timeout=aiohttp.ClientTimeout(total=60),
         ) as r:
-            # ScraperAPI returns solved cookies in response headers
-            set_cookie = r.headers.get("set-cookie", "")
-            cookies    = dict(r.cookies)
-
-            # Try to extract datadome from cookies
-            dd = cookies.get("datadome") or cookies.get("DataDome")
-            if dd:
-                return str(dd)
-
-            # Try set-cookie header
-            if "datadome=" in set_cookie:
-                for part in set_cookie.split(";"):
-                    part = part.strip()
-                    if part.startswith("datadome="):
-                        return part.split("=", 1)[1]
-    except Exception:
-        pass
-    return None
-
-# ── Ubisoft login ─────────────────────────────────────────────────────────────
+            status = r.status
+            try:
+                data = await r.json(content_type=None)
+            except Exception:
+                data = {}
+        return status, data
+    except Exception as e:
+        return 0, {"error": str(e)}
 
 async def _ubi_login(session: aiohttp.ClientSession, email: str, password: str, proxy: str):
     token = base64.b64encode(f"{email}:{password}".encode()).decode()
 
-    async def _post(dd_cookie=""):
-        async with session.post(
-            UBI_SESSIONS,
-            headers=_headers(f"Basic {token}", dd_cookie),
-            json={}, ssl=False, proxy=proxy,
-            timeout=aiohttp.ClientTimeout(total=20),
-        ) as r:
-            return r.status, await r.json(content_type=None)
-
-    try:
-        status, data = await _post()
-    except Exception as e:
-        return None, None, ("ERR", str(e))
-
-    # DataDome CAPTCHA
-    captcha_url = data.get("url", "")
-    if status == 403 and "captcha-delivery.com" in captcha_url:
-        dd = await _solve_datadome(session, proxy, captcha_url)
-        if not dd:
-            return None, None, ("ERR", "captcha_unsolved")
-        try:
-            status, data = await _post(dd)
-        except Exception as e:
-            return None, None, ("ERR", str(e))
+    # Route through ScraperAPI — bypasses DataDome automatically
+    status, data = await _scraper_post(session, f"Basic {token}")
+    if status == 0:
+        return None, None, ("ERR", data.get("error", "network_error"))
 
     twofa  = data.get("twoFactorAuthenticationTicket")
     ticket = data.get("ticket")
